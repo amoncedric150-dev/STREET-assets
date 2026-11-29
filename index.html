@@ -1449,7 +1449,7 @@ const TL_ROT=[0,0];       // rotation de correction (radians) si un modèle ne r
 const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même carrefour
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
-const TL_MAX_VERTS=900000;// garde-fou de sommets pour tous les feux
+const TL_MAX_VERTS=4000000;// garde-fou de sommets pour tous les feux
 const TL_ON=!/sansfeux/i.test(location.hash+location.search); // ajoute #sansfeux à l'adresse pour désactiver les feux
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
@@ -1480,8 +1480,8 @@ function placeTrafficLights(o,L,mpu){
  const pts=[],S2=(TL_SPACE*U)**2;let occ=0,inter=0,small=0;
  for(const g of groups){if(g.l.length<TL_MIN_CORN){small++;continue}inter++;
   for(const c of g.l){const tx=-c.dz,tz=c.dx;let best=null;
-   for(const off of [0,1.5,-1.5,3,-3]){const x=c.x+c.dx*.7*U+tx*off*U,z=c.z+c.dz*.7*U+tz*off*U,y=ok(x,z);if(y==null)continue;
-    if(!free(x,z,L,1.6)||!free(x,z,BINPTS,1.3)||!free(x,z,HYDPTS,1.6))continue;
+   for(const off of [0,1.5,-1.5,3,-3,4.5,-4.5,6,-6]){const x=c.x+c.dx*.7*U+tx*off*U,z=c.z+c.dz*.7*U+tz*off*U,y=ok(x,z);if(y==null)continue;
+    if(!free(x,z,L,1.0)||!free(x,z,BINPTS,.8)||!free(x,z,HYDPTS,1.0))continue;
     let far=true;for(const q of pts)if((q.x-x)**2+(q.z-z)**2<S2){far=false;break}if(!far)continue;best={x,z,y};break}
    if(!best){occ++;continue}
    pts.push({x:best.x,z:best.z,y:best.y,rot:Math.atan2(g.cx-best.x,g.cz-best.z)})}} // tourné vers le CENTRE du carrefour
