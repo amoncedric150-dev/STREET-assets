@@ -1450,7 +1450,7 @@ const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même ca
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
 const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
-const TL_ON=!/sansfeux/i.test(location.hash+location.search); // ajoute #sansfeux à l'adresse pour désactiver les feux
+const TL_ON=!/sansfeux/i.test(location.hash+location.search)&&(!IS_MOBILE||/[#?&]feux\b/i.test(location.hash+location.search)); // MOBILE : feux désactivés par défaut (test de stabilité) → ajoute #feux à l'adresse pour les activer // ajoute #sansfeux à l'adresse pour désactiver les feux
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
  const g=new THREE.Group(),M=(c,e,ei)=>new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:.4,emissive:e||0,emissiveIntensity:ei||0});
@@ -1500,7 +1500,8 @@ const BOL_CORNER=6;          // pas de bollard à moins de X m d'un coin de carr
 const BOL_METAL=.25;         // métal maximum (1 = garder celui du GLB)
 const BOL_MAX_VERTS=IS_MOBILE?400000:1200000; // garde-fou de sommets
 let BOLGLB=[null],BOLDIAG='non exécuté',BOLERR=[],HYDPTS=[];
-function loadBollardModel(){return new Promise(res=>{try{binLoader.load(BOL_URL,g=>{BOLGLB[0]=g.scene;res()},undefined,e=>{BOLERR.push(1);console.warn('Bollard GLB : échec de chargement',BOL_URL,e);res()})}catch(e){BOLERR.push(1);console.warn(e);res()}})}
+const BOL_ON=!/sansbornes/i.test(location.hash+location.search)&&(!IS_MOBILE||/[#?&]bornes\b/i.test(location.hash+location.search)); // MOBILE : bornes désactivées par défaut → #bornes pour les activer
+function loadBollardModel(){if(!BOL_ON)return Promise.resolve();return new Promise(res=>{try{binLoader.load(BOL_URL,g=>{BOLGLB[0]=g.scene;res()},undefined,e=>{BOLERR.push(1);console.warn('Bollard GLB : échec de chargement',BOL_URL,e);res()})}catch(e){BOLERR.push(1);console.warn(e);res()}})}
 function placeBollards(o,L,mpu){
  const C=LCTX;if(!C){BOLDIAG='carte routes/trottoirs indisponible';return 0}
  if(!BOLGLB[0]){BOLDIAG='GLB non chargé';return 0}
