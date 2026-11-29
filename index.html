@@ -515,7 +515,7 @@ function bootSet(t,p){const m=document.getElementById('bootM'),b=document.getEle
 function bootHide(){if(_bootDone)return;_bootDone=true;const e=document.getElementById('boot');if(!e)return;e.style.opacity=0;e.style.pointerEvents='none';setTimeout(()=>e.remove(),900)}
 const TILEG=[];                      // {g:groupe, cast:[meshes], vis:bool, sh:bool}
 let TILECULL=false;
-const TC_NEAR=150,TC_SHADOW=450,TC_HYST=40;
+const TC_NEAR=150,TC_SHADOW=IS_MOBILE?300:450,TC_HYST=40;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
 function tileShowAll(){TILEG.forEach(t=>{t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
@@ -688,7 +688,7 @@ function spawn(){
  if(best>=0){const[x,z]=cellXZ(best);P.x=x;P.z=z}else{P.x=0;P.z=0}
  P.y=groundAt(P.x,P.z);yaw=0;pitch=.28;camDist=wantDist;
  let tries=0;
- while(npcs.length<45&&L.length&&tries++<20000){const k=L[Math.floor(Math.random()*L.length)],[x,z]=cellXZ(k),d=Math.hypot(x-P.x,z-P.z);
+ while(npcs.length<(IS_MOBILE?24:45)&&L.length&&tries++<20000){const k=L[Math.floor(Math.random()*L.length)],[x,z]=cellXZ(k),d=Math.hypot(x-P.x,z-P.z);
   if(d<6||d>260)continue;
   const m=makeHuman(pick(SHIRT),pick(PANTS),pick(SKIN));m.scale.setScalar(.95+Math.random()*.12);npcGroup.add(m);
   npcs.push({m,x,z,y:groundAt(x,z),h:Math.random()*6.28,rot:0,t:Math.random()*4,v:1.1+Math.random()*.7,spd:0})}
@@ -1449,7 +1449,7 @@ const TL_ROT=[0,0];       // rotation de correction (radians) si un modèle ne r
 const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même carrefour
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
-const TL_MAX_VERTS=4000000;// garde-fou de sommets pour tous les feux
+const TL_MAX_VERTS=1500000;// garde-fou de sommets pour tous les feux
 const TL_ON=!/sansfeux/i.test(location.hash+location.search); // ajoute #sansfeux à l'adresse pour désactiver les feux
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
@@ -1658,13 +1658,13 @@ INTERIORS.api.attach({THREE,topAt,cityStats,scene,cam,renderer:r,P,ground,npcGro
 // ===== Boucle =====
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)};
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
-const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72],PERF_WF=[700,520,380,260],PR_BASE=Math.min(devicePixelRatio||1,IS_MOBILE?1.25:1.5);
-function perfApply(){const l=PERF.lvl,pr=Math.max(.9,PR_BASE*PERF_K[l]);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=[700,520,380,260,200,160],PR_BASE=Math.min(devicePixelRatio||1,IS_MOBILE?1.25:1.5);
+function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
  if(now<PERF.cool||now<PERF.warm)return;
- if(PERF.ema>.0195&&PERF.lvl<3){PERF.lvl++;perfApply();PERF.cool=now+6;PERF.ema=0}}
+ if(PERF.ema>.0195&&PERF.lvl<PERF_K.length-1){PERF.lvl++;perfApply();PERF.cool=now+6;PERF.ema=0}}
 perfApply();
 let tPrev=performance.now()/1000;
 (function loop(){requestAnimationFrame(loop);if(performance.now()/1000-tPrev<.0125)return; // plafond ≈ 60 i/s : sur un écran 120 Hz on saute une image sur deux
