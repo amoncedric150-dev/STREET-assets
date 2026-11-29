@@ -1283,7 +1283,7 @@ function buildingLamps(o,have,mpu){
 // ===== Poubelles : une à CHAQUE coin de carrefour, juste à côté du lampadaire (3 modèles mélangés) =====
 const BIN_URLS=['trash_can%203.glb','trash_can_and_ashtray.glb','trash_can%204.glb'].map(n=>R2+'Trottoir/Poubelle/'+n);
 const BIN_HM=[1.0,1.0,1.0];       // hauteur voulue (m) de chaque modèle : change ici si une poubelle te paraît trop grande / petite
-const BIN_MAX_VERTS=1500000;      // garde-fou : budget total de sommets pour toutes les poubelles
+const BIN_MAX_VERTS=IS_MOBILE?500000:1500000;      // garde-fou : budget total de sommets pour toutes les poubelles
 let BINGLB=[null,null,null],BINDIAG='non exécuté',BINERR=[],BINFB=[],BINCORNERS=[],BINPTS=[];
 const binLoader=new THREE.GLTFLoader();
 try{if(THREE.DRACOLoader){const d=new THREE.DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/');binLoader.setDRACOLoader(d)}}catch(e){console.warn('Draco',e)}
@@ -1364,7 +1364,7 @@ function placeBins(o,L,mpu){
 const HYD_URLS=['fire_hydrant%202.glb','fire_hydrant.glb'].map(n=>R2+'Trottoir/Bombons%20d%E2%80%99eau/'+n);
 const HYD_HM=[.85,.85];   // hauteur voulue (m) de chaque modèle : change ici si trop grand / petit
 const HYD_ROT=[0,0];      // rotation de correction (radians) si un modèle ne regarde pas vers la route (ex. Math.PI/2, Math.PI)
-const HYD_SP=20,HYD_GAP=75,HYD_MAX_VERTS=1200000; // espacement mini entre deux bouches (m) · garde-fou de sommets (avant : 55 m et 600000 → bouches rares)
+const HYD_SP=20,HYD_GAP=75,HYD_MAX_VERTS=IS_MOBILE?400000:1200000; // espacement mini entre deux bouches (m) · garde-fou de sommets (avant : 55 m et 600000 → bouches rares)
 const HYD_METAL=.15;     // métal maximum des bouches (0 = peinture mate, 1 = chrome) : un matériau trop métallique reflète le ciel bleu et change la couleur ; mets 1 pour garder le métal du GLB
 const HYD_RED=0xb01c16; // rouge de secours si un modèle de bouche arrive sans couleur (blanc)
 let HYDGLB=[null,null],HYDDIAG='non exécuté',HYDERR=[];
@@ -1449,7 +1449,7 @@ const TL_ROT=[0,0];       // rotation de correction (radians) si un modèle ne r
 const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même carrefour
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
-const TL_MAX_VERTS=1500000;// garde-fou de sommets pour tous les feux
+const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
 const TL_ON=!/sansfeux/i.test(location.hash+location.search); // ajoute #sansfeux à l'adresse pour désactiver les feux
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
@@ -1498,7 +1498,7 @@ const BOL_MARGIN=3.5;        // distance (m) entre un lampadaire et le premier b
 const BOL_PAIR_MAX=60;       // deux lampadaires plus éloignés que ça ne sont pas reliés par une rangée
 const BOL_CORNER=6;          // pas de bollard à moins de X m d'un coin de carrefour (passages piétons)
 const BOL_METAL=.25;         // métal maximum (1 = garder celui du GLB)
-const BOL_MAX_VERTS=1200000; // garde-fou de sommets
+const BOL_MAX_VERTS=IS_MOBILE?400000:1200000; // garde-fou de sommets
 let BOLGLB=[null],BOLDIAG='non exécuté',BOLERR=[],HYDPTS=[];
 function loadBollardModel(){return new Promise(res=>{try{binLoader.load(BOL_URL,g=>{BOLGLB[0]=g.scene;res()},undefined,e=>{BOLERR.push(1);console.warn('Bollard GLB : échec de chargement',BOL_URL,e);res()})}catch(e){BOLERR.push(1);console.warn(e);res()}})}
 function placeBollards(o,L,mpu){
