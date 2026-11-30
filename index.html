@@ -76,7 +76,7 @@ const hemi=new THREE.HemisphereLight(0xcfe4ff,0x8a8f94,SKY.hemiI);scene.add(hemi
 const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
-{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'')?2048:4096;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
+{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
 let SHADOWS=true; // ombres toujours actives
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
@@ -106,7 +106,7 @@ const elMoon=h=>49*Math.cos(Math.PI*(Math.min(30.08,Math.max(19.42,h))-24.75)/10
 const cr=(a,b,c,d,x)=>.5*(2*b+(c-a)*x+(2*a-5*b+4*c-d)*x*x+(3*b-a-3*c+d)*x*x*x); // Catmull-Rom : la vitesse reste continue d'une phase à l'autre (plus de « stop-and-go »)
 const c01=x=>x<0?0:x>1?1:x;
 const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016};
-const IS_MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'')||(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+const IS_MOBILE=true; // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
 if(IS_MOBILE){scene.fog.near=250;scene.fog.far=1000;cam.far=1200;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
 const ENV_GAP=IS_MOBILE?2.5:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
 const WIN={value:0};
@@ -1366,7 +1366,7 @@ function placeBins(o,L,mpu){
 const HYD_URLS=['fire_hydrant%202.glb','fire_hydrant.glb'].map(n=>R2+'Trottoir/Bombons%20d%E2%80%99eau/'+n);
 const HYD_HM=[.85,.85];   // hauteur voulue (m) de chaque modèle : change ici si trop grand / petit
 const HYD_ROT=[0,0];      // rotation de correction (radians) si un modèle ne regarde pas vers la route (ex. Math.PI/2, Math.PI)
-const HYD_SP=20,HYD_GAP=75,HYD_MAX_VERTS=IS_MOBILE?400000:1200000; // espacement mini entre deux bouches (m) · garde-fou de sommets (avant : 55 m et 600000 → bouches rares)
+const HYD_SP=IS_MOBILE?45:20,HYD_GAP=IS_MOBILE?110:75,HYD_MAX_VERTS=IS_MOBILE?400000:1200000; // espacement mini entre deux bouches (m) · garde-fou de sommets (avant : 55 m et 600000 → bouches rares)
 const HYD_METAL=.15;     // métal maximum des bouches (0 = peinture mate, 1 = chrome) : un matériau trop métallique reflète le ciel bleu et change la couleur ; mets 1 pour garder le métal du GLB
 const HYD_RED=0xb01c16; // rouge de secours si un modèle de bouche arrive sans couleur (blanc)
 let HYDGLB=[null,null],HYDDIAG='non exécuté',HYDERR=[];
@@ -1452,7 +1452,7 @@ const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même ca
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
 const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
-const TL_ON=!/sansfeux/i.test(location.hash+location.search)&&(!IS_MOBILE||/[#?&]feux\b/i.test(location.hash+location.search)); // MOBILE : feux désactivés par défaut (test de stabilité) → ajoute #feux à l'adresse pour les activer // ajoute #sansfeux à l'adresse pour désactiver les feux
+const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=IS_MOBILE&&!/feuxglb/i.test(location.hash+location.search); // MOBILE : feux en modèle léger dessiné en code (le GLB lourd faisait planter) → #feuxglb pour tester le GLB // ajoute #sansfeux à l'adresse pour désactiver les feux
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
  const g=new THREE.Group(),M=(c,e,ei)=>new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:.4,emissive:e||0,emissiveIntensity:ei||0});
@@ -1464,7 +1464,7 @@ function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + 
  for(const [c,y] of cols){const m=M(0x111111,c,1.4);for(const s of [1,-1])add(new THREE.SphereGeometry(.14,10,8),m,0,y,2.0+s*.17)}
  add(new THREE.BoxGeometry(.3,.5,.22),box,.05,2.6,.2); // petit boîtier piéton sur le poteau
  return g}
-function loadTrafficModels(){if(!TL_ON)return Promise.resolve();
+function loadTrafficModels(){if(!TL_ON||TL_LITE)return Promise.resolve();
  const tryOne=(name,i)=>new Promise(res=>{let k=0;const next=()=>{if(k>=TL_DIRS.length){TLERR.push(i+1);console.warn('Feu GLB '+(i+1)+' : introuvable dans tous les dossiers essayés',name);res();return}
    const u=R2+'Trottoir/'+TL_DIRS[k++]+name;try{binLoader.load(u,g=>{TLGLB[i]=g.scene;TLSRC[i]=u;res()},undefined,()=>next())}catch(e){next()}};next()});
  return Promise.all(TL_NAMES.map(tryOne))}
@@ -1502,8 +1502,10 @@ const BOL_CORNER=6;          // pas de bollard à moins de X m d'un coin de carr
 const BOL_METAL=.25;         // métal maximum (1 = garder celui du GLB)
 const BOL_MAX_VERTS=IS_MOBILE?400000:1200000; // garde-fou de sommets
 let BOLGLB=[null],BOLDIAG='non exécuté',BOLERR=[],HYDPTS=[];
-const BOL_ON=!/sansbornes/i.test(location.hash+location.search)&&(!IS_MOBILE||/[#?&]bornes\b/i.test(location.hash+location.search)); // MOBILE : bornes désactivées par défaut → #bornes pour les activer
-function loadBollardModel(){if(!BOL_ON)return Promise.resolve();return new Promise(res=>{try{binLoader.load(BOL_URL,g=>{BOLGLB[0]=g.scene;res()},undefined,e=>{BOLERR.push(1);console.warn('Bollard GLB : échec de chargement',BOL_URL,e);res()})}catch(e){BOLERR.push(1);console.warn(e);res()}})}
+const BOL_ON=!/sansbornes/i.test(location.hash+location.search); const BOL_LITE=IS_MOBILE&&!/bornesglb/i.test(location.hash+location.search); // MOBILE : bornes en modèle léger dessiné en code → #bornesglb pour tester le GLB
+function bolFallback(){const g=new THREE.Group(),m=new THREE.MeshStandardMaterial({color:0x3a3d40,roughness:.55,metalness:.3}),y=new THREE.MeshStandardMaterial({color:0xe8c200,roughness:.6,metalness:.1});
+ const a=new THREE.Mesh(new THREE.CylinderGeometry(.1,.11,.9,8),m);a.position.y=.45;g.add(a);const b=new THREE.Mesh(new THREE.CylinderGeometry(.112,.112,.12,8),y);b.position.y=.72;g.add(b);return g}
+function loadBollardModel(){if(!BOL_ON)return Promise.resolve();if(BOL_LITE){BOLGLB[0]=bolFallback();return Promise.resolve()}return new Promise(res=>{try{binLoader.load(BOL_URL,g=>{BOLGLB[0]=g.scene;res()},undefined,e=>{BOLERR.push(1);console.warn('Bollard GLB : échec de chargement',BOL_URL,e);res()})}catch(e){BOLERR.push(1);console.warn(e);res()}})}
 function placeBollards(o,L,mpu){
  const C=LCTX;if(!C){BOLDIAG='carte routes/trottoirs indisponible';return 0}
  if(!BOLGLB[0]){BOLDIAG='GLB non chargé';return 0}
