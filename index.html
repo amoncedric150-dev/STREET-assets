@@ -22,7 +22,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 </style></head><body>
 <div id="boot"><div id="bootT">Ville 3D · New York</div><div id="bootB"><i id="bootBar"></i></div><div id="bootM">Chargement…</div></div>
 <div id="msg">Chargement…</div>
-<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : non</button><button id="bi">Inspecter</button></div>
+<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : oui</button><button id="bfx">Soleil : fixe</button><button id="bfps">Images : 30</button><button id="bi">Inspecter</button></div>
 <div id="insp"><pre id="ii">Touche un objet de la ville pour voir son nom.</pre><div class="ir"><button id="ih">Masquer</button><button id="in">Même nom</button><button id="im">Même matériau</button></div><div class="ir"><button id="iu">Annuler</button><button id="il">Liste</button><button id="il2">Lampe</button><button id="iw">Fenêtre</button></div><textarea id="it" readonly></textarea></div>
 <div id="joy"><div id="knob"></div></div>
 <script>/* cache persistant (Service Worker + Cache API) : purement additif — si quelque chose échoue, le jeu se charge comme avant */
@@ -77,8 +77,8 @@ const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=false; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
-function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
+let SHADOWS=true; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
+function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
 const SKYS=[{bg:SKY_BG_DATA,env:SKY_ENV_DATA},{bg:SKY1_BG,env:SKY1_ENV},{bg:SKY2_BG,env:SKY2_ENV},{bg:SKY3_BG,env:SKY3_ENV},{bg:SKY4_BG,env:SKY4_ENV}];
@@ -435,12 +435,21 @@ function updateLampFX(now,Lv){
   if(ch){lampCol.needsUpdate=true;poolIm.instanceColor.needsUpdate=true}
   return any}
 // ombre du soleil / de la lune : la caméra d'ombre suit le joueur, calée sur la grille de texels DANS L'ESPACE DE LA LUMIÈRE (pas de scintillement pendant que le soleil tourne)
+let SH_FIXED=(()=>{try{return localStorage.getItem('ny_shfix')!=='0'}catch(e){return true}})();
+const SHV=new THREE.Vector3(0,1,0),SHFIX=new THREE.Vector3();let SHW=0,_shT=0,_shFixOK=false;
+// direction de la lumière du soleil utilisée pour l'ombre ET l'éclairage : FIXE pendant la journée (aucun saut, aucun recalcul dû au soleil), fondu doux de ~2 s depuis/vers le vrai soleil
+function shDirStep(){const now=performance.now()/1000,dt=Math.min(.1,Math.max(0,now-_shT));_shT=now;
+ if(!_shFixOK){const az=azSun(12)*DEG,el=50*DEG;SHFIX.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az));_shFixOK=true} // midi, soleil haut (50°)
+ const want=SH_FIXED&&SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher')?1:0;
+ SHW+=(want-SHW)*Math.min(1,dt*1.5);if(Math.abs(want-SHW)<.002)SHW=want;
+ if(SHW<=0)SHV.copy(SUNDIR);else SHV.copy(SUNDIR).lerp(SHFIX,SHW).normalize()}
 function placeSun(){
+  shDirStep();
   if(SH_K>1&&(_shF+1)%SH_K!==0)return; // ombre recalculée 1 image sur SH_K (mobile) : la caméra d'ombre ne bouge qu'aux images où la carte est refaite
-  const z=SUNDIR,xl=Math.hypot(z.z,z.x)||1,xx=z.z/xl,xz=-z.x/xl,yx=z.y*xz,yy=z.z*xx-z.x*xz,yz=-z.y*xx,q=4*SH_R/SH_N;
+  const z=SHV,xl=Math.hypot(z.z,z.x)||1,xx=z.z/xl,xz=-z.x/xl,yx=z.y*xz,yy=z.z*xx-z.x*xz,yz=-z.y*xx,q=4*SH_R/SH_N;
   const a=P.x*xx+P.z*xz,b=P.x*yx+P.y*yy+P.z*yz,da=a-Math.round(a/q)*q,db=b-Math.round(b/q)*q;
   sun.target.position.set(P.x-da*xx-db*yx,P.y-db*yy,P.z-da*xz-db*yz);sun.target.updateMatrixWorld();
-  sun.position.copy(sun.target.position).addScaledVector(SUNDIR,300)}
+  sun.position.copy(sun.target.position).addScaledVector(SHV,300)}
 let _ck=0;
 function todStep(dt,now){
   // « Phase ▶ » : on accélère jusqu'à la phase suivante (au lieu de sauter d'un coup)
@@ -496,7 +505,7 @@ function makeHuman(shirt,pants,skin){
  const face=new THREE.Mesh(G.face,M(0x222222));face.position.set(0,1.69,.15);
  const legL=new THREE.Mesh(G.leg,mP),legR=new THREE.Mesh(G.leg,mP);legL.position.set(-.13,.9,0);legR.position.set(.13,.9,0);
  const armL=new THREE.Mesh(G.arm,mS),armR=new THREE.Mesh(G.arm,mS);armL.position.set(-.34,1.48,0);armR.position.set(.34,1.48,0);
- g.add(torso,head,face,legL,legR,armL,armR);g.userData={legL,legR,armL,armR,ph:Math.random()*6};return g}
+ g.add(torso,head,face,legL,legR,armL,armR);g.children.forEach(m=>{m.userData.noCast=true;m.receiveShadow=true});g.userData={legL,legR,armL,armR,ph:Math.random()*6};return g}
 function animate(h,dt,spd){const u=h.userData;u.ph+=dt*(3+spd*1.6);const a=Math.min(.9,spd*.22)*Math.sin(u.ph);
  u.legL.rotation.x=a;u.legR.rotation.x=-a;u.armL.rotation.x=-a;u.armR.rotation.x=a}
 function turnTo(cur,tgt,k){let d=tgt-cur;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return cur+d*Math.min(1,k)}
@@ -510,12 +519,13 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[1024,55,2]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
+const SH_T=[IS_MOBILE?[2048,64,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
  if(sun.shadow.mapSize.x!==SH_N){sun.shadow.mapSize.set(SH_N,SH_N);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}
 function shAdapt(){if(SH_Q<0||!MAP||!TILECULL)return;const n=performance.now(),d=n-_ftT;_ftT=n;if(d<=0||d>250)return;
  _ftE=_ftE?_ftE+(d-_ftE)*.03:d;if(++_ftN>240&&_ftE>25&&SH_Q<SH_T.length-1){shApply(SH_Q+1);_ftE=0;_ftN=0}} // < 40 i/s pendant ~4 s : on passe au niveau d'ombre suivant (jamais de retour en arrière)
+r.shadowMap.autoUpdate=false; // la carte d'ombre n'est refaite que sur demande (voir shadowRefresh) : plus de recalcul à chaque image
 if(IS_MOBILE){r.shadowMap.type=THREE.PCFShadowMap;shApply(0)} // mobile : même filtre doux (PCFSoft) que sur ordinateur, carte 2048 → bords lissés, sans escalier // mobile : filtre d'ombre 4× moins coûteux + carte 1024
 let _bootDone=false;
 function bootSet(t,p){const m=document.getElementById('bootM'),b=document.getElementById('bootBar');if(m)m.textContent=t;if(b)b.style.width=Math.round(Math.min(1,p)*100)+'%'}
@@ -689,7 +699,25 @@ function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;
 
 // ===== Joueur + PNJ =====
 const P={m:makeHuman(0xd8412f,0x2b3a55,0xe0b48f),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);
-{const blob=new THREE.Mesh(new THREE.CircleGeometry(.55,14).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.3,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));blob.position.y=.04;blob.userData.decal=true;blob.renderOrder=2;P.m.add(blob)} // fausse ombre ronde sous le joueur (gratuite)
+// (ombre ronde sous les personnages : supprimée)
+// ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
+const CSH=(()=>{
+ const CAP=64,mat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
+  stencilWrite:true,stencilRef:1,stencilFunc:THREE.NotEqualStencilFunc,stencilZPass:THREE.ReplaceStencilOp}); // pochoir : un pixel n'est assombri qu'une fois (pas de recouvrement bras/corps)
+ const mk=(g,n)=>{const im=new THREE.InstancedMesh(g,mat,n);im.frustumCulled=false;im.count=0;im.renderOrder=3;im.userData.decal=true;im.userData.noCast=true;im.castShadow=false;im.visible=false;scene.add(im);return im};
+ return{torso:mk(G.torso,CAP),head:mk(G.head,CAP),leg:mk(G.leg,CAP*2),arm:mk(G.arm,CAP*2),cap:CAP,S:new THREE.Matrix4(),M:new THREE.Matrix4()}})();
+function updateCharShadows(on){
+ const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
+ if(!on){A.forEach(m=>m.visible=false);return}
+ const L=SHV,ly=Math.max(L.y,.32),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
+ const put=h=>{if(nh>=CSH.cap)return;h.updateMatrixWorld(true);const g=h.position.y,u=h.userData;
+  S.set(1,-kx,0,kx*g, 0,0,0,g+.03, 0,-kz,1,kz*g, 0,0,0,1); // projection oblique sur le plan du sol (y = pieds du personnage)
+  const c=h.children;CSH.torso.setMatrixAt(nh,M.multiplyMatrices(S,c[0].matrixWorld));CSH.head.setMatrixAt(nh,M.multiplyMatrices(S,c[1].matrixWorld));
+  CSH.leg.setMatrixAt(nl,M.multiplyMatrices(S,u.legL.matrixWorld));CSH.leg.setMatrixAt(nl+1,M.multiplyMatrices(S,u.legR.matrixWorld));
+  CSH.arm.setMatrixAt(nl,M.multiplyMatrices(S,u.armL.matrixWorld));CSH.arm.setMatrixAt(nl+1,M.multiplyMatrices(S,u.armR.matrixWorld));nh++;nl+=2};
+ put(P.m);for(const n of npcs){if(n.m.visible&&Math.abs(n.x-P.x)<45&&Math.abs(n.z-P.z)<45)put(n.m)}
+ CSH.torso.count=CSH.head.count=nh;CSH.leg.count=CSH.arm.count=nl;
+ A.forEach(m=>{m.visible=nh>0;m.instanceMatrix.needsUpdate=true})}
 const npcGroup=new THREE.Group();scene.add(npcGroup);let npcs=[];
 const SHIRT=[0x3b6ea5,0x6a8f3c,0xe0a030,0x8a4fb0,0xc0c0c0,0x2f2f2f,0xb04040,0x30a0a0,0xf0f0f0],PANTS=[0x222831,0x3a3a3a,0x4a5a7a,0x6b5a40,0x1e2a44],SKIN=[0xf0c8a0,0xd9a577,0xa66e45,0x6b432a];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -772,6 +800,7 @@ document.getElementById('be1').onclick=()=>setExpo(.85);document.getElementById(
 document.getElementById('bpz').onclick=e=>{TOD.paused=!TOD.paused;e.target.textContent=TOD.paused?'▶':'⏸'};
 document.getElementById('bnx').onclick=()=>{TOD.goal=((Math.floor(TOD.t/KD+1e-6)+1)*KD)%CYC;TOD.envKey=''};
 document.getElementById('bsh').onclick=e=>{SHADOWS=!SHADOWS;e.target.textContent='Ombres : '+(SHADOWS?'oui':'non');applyShadows()};
+{const b=document.getElementById('bfx'),lab=()=>{b.textContent='Soleil : '+(SH_FIXED?'fixe':'mobile')};lab();b.onclick=()=>{SH_FIXED=!SH_FIXED;try{localStorage.setItem('ny_shfix',SH_FIXED?'1':'0')}catch(e){}SHC.dirty=true;lab()}} // fixe = ombres immobiles le jour · mobile = ombres qui suivent le soleil par petits pas
 
 // ===== Caméra 3e personne =====
 function updateCam(dt,now){
@@ -1703,17 +1732,28 @@ INTERIORS.api.attach({THREE,topAt,cityStats,scene,cam,renderer:r,P,ground,npcGro
 // ===== Boucle =====
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)};
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
-const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[450,380,300,240,200,160]:[700,520,380,260,200,160],PR_BASE=Math.min(devicePixelRatio||1,IS_MOBILE?1:1.5);
+let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
+const prBase=()=>Math.min(devicePixelRatio||1,IS_MOBILE?(FPS_CAP<=30?1.25:1):1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
+const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[450,380,300,240,200,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
 function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
  if(now<PERF.cool||now<PERF.warm)return;
- if(PERF.ema>.0195&&PERF.lvl<PERF_K.length-1){PERF.lvl++;perfApply();PERF.cool=now+6;PERF.ema=0}}
+ if(PERF.ema>1/FPS_CAP*1.17&&PERF.lvl<PERF_K.length-1){PERF.lvl++;perfApply();PERF.cool=now+6;PERF.ema=0}}
 perfApply();
+{const b=document.getElementById('bfps'),lab=()=>{b.textContent='Images : '+FPS_CAP};lab();b.onclick=()=>{FPS_CAP=FPS_CAP===30?60:30;try{localStorage.setItem('ny_fps',FPS_CAP)}catch(e){}PR_BASE=prBase();PERF.lvl=0;PERF.ema=0;PERF.cool=0;PERF.warm=performance.now()/1000+3;perfApply();lab()}}
+const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
+// ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
+function shadowRefresh(want,now){
+ if(!MAP)return true;
+ if(!want)return _shFlush-->0;
+ if(SHC.map!==MAP){SHC.map=MAP;SHC.dirty=true}
+ if(SHC.dirty||Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.3||SHV.dot(SHC.dir)<Math.cos(2.5*DEG)||now-SHC.last>8){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
+ return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
-(function loop(){requestAnimationFrame(loop);if(performance.now()/1000-tPrev<.0125)return; // plafond ≈ 60 i/s : sur un écran 120 Hz on saute une image sur deux
+(function loop(){requestAnimationFrame(loop);if(performance.now()/1000-tPrev<1/FPS_CAP-.004)return; // plafond d'images : 30 i/s (bouton « Images » pour passer à 60) — cadence régulière, moins de chauffe
  const now=performance.now()/1000,raw=now-tPrev,dt=Math.min(.05,raw);tPrev=now;
  if(MAP){
   const m=Math.min(1,Math.hypot(jx,jy));
@@ -1730,7 +1770,7 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
  todStep(dt,now);perfStep(raw,now);
  INTERIORS.api.light(sun,hemi);
  {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher'); // pas d'ombres la nuit / à l'aube / au lever
- if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
- tlTick(now);tileCull();shAdapt();r.shadowMap.needsUpdate=!MAP||(shWant?(SH_K===1||((++_shF)%SH_K===0)):_shFlush-->0);
+ if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
+ tlTick(now);tileCull();shAdapt();r.shadowMap.needsUpdate=shadowRefresh(shWant,now);updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
 </script></body></html>
