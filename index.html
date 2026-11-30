@@ -22,7 +22,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 </style></head><body>
 <div id="boot"><div id="bootT">Ville 3D · New York</div><div id="bootB"><i id="bootBar"></i></div><div id="bootM">Chargement…</div></div>
 <div id="msg">Chargement…</div>
-<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : oui</button><button id="bi">Inspecter</button></div>
+<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : non</button><button id="bi">Inspecter</button></div>
 <div id="insp"><pre id="ii">Touche un objet de la ville pour voir son nom.</pre><div class="ir"><button id="ih">Masquer</button><button id="in">Même nom</button><button id="im">Même matériau</button></div><div class="ir"><button id="iu">Annuler</button><button id="il">Liste</button><button id="il2">Lampe</button><button id="iw">Fenêtre</button></div><textarea id="it" readonly></textarea></div>
 <div id="joy"><div id="knob"></div></div>
 <script>/* cache persistant (Service Worker + Cache API) : purement additif — si quelque chose échoue, le jeu se charge comme avant */
@@ -77,7 +77,7 @@ const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=true; // ombres toujours actives
+let SHADOWS=false; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
@@ -89,7 +89,7 @@ const K=[
  {n:'Jour',      sky:0,  off:0,  az:-1.2, el:25.1,sc:0xfff0d8,si:1.7, hs:0xcfe4ff,hg:0x8a8f94,hi:.45,fog:0xb9c6cb,env:1.2,lamp:0,  win:0,  h:12,sb:1},
  {n:'Coucher',   sky:1,  off:0,  az:0,    el:4,   sc:0xff9a52,si:1.55,hs:0xffb27a,hg:0x3a3040,hi:.17,fog:0x8a8082,env:.8, lamp:.3, win:.25,h:19.5,sb:1},
  {n:'Crépuscule',sky:'N',off:0,  az:-58.5,el:22,  sc:0xb7c6e8,si:.2,  hs:0x6a80b0,hg:0x1c2029,hi:.12,fog:0x465668,env:.5, lamp:.85,win:.8, h:21,sb:1},
- {n:'Nuit',      sky:'N',off:0,  az:40,   el:48,  sc:0x8fa8e8,si:.07, hs:0x1c2748,hg:0x0a0c10,hi:.04,fog:0x0e141c,env:.2, lamp:1,  win:1,  h:24,sb:1},
+ {n:'Nuit',      sky:'N',off:0,  az:40,   el:48,  sc:0x8fa8e8,si:.07, hs:0x1c2748,hg:0x141a24,hi:.12,fog:0x0e141c,env:.32, lamp:1,  win:1,  h:24,sb:1},
  {n:'Aube',      sky:2,  off:.5, fz:-81.2,az:121.5,el:22,  sc:0xa9b8e0,si:.18, hs:0x7a8cb8,hg:0x1c2029,hi:.11,fog:0x566178,env:.55,lamp:.8, win:.5, h:28.5,sb:.65},
  {n:'Lever',     sky:2,  off:.5, az:-180, el:4,   sc:0xff9a52,si:1.45,hs:0xffb27a,hg:0x3a3040,hi:.17,fog:0x8a8082,env:.75,lamp:.1, win:.05,h:30,sb:1}];
 K.forEach(o=>{const a=o.az*DEG,e=o.el*DEG;o.d=new THREE.Vector3(Math.cos(e)*Math.cos(a),Math.sin(e),Math.cos(e)*Math.sin(a))});
@@ -290,7 +290,7 @@ const LAMPS=[],LAMPRE=/lamp|lantern|luminair|street_?light|light_?pole|lampadair
 let veilMat=null,haloMat=null,poolMat=null,lampCol=null,poolIm=null,LAMPB=new Float32Array(0),LAMPTH=LAMPB,LAMPPH=LAMPB,_lampAny=false;
 // Carte de lumière : vue du dessus de toute la ville (1 texture). Chaque lampadaire allumé y dessine sa tache ; les matériaux de la ville la lisent (sol, routes, façades, voitures)
 // → tous les lampadaires éclairent leur environnement en même temps, pour le prix d'UNE lecture de texture (pas de PointLight, rien ne suit le joueur).
-const LAMP_R=14,CROSS_R=26,LAMPLM=IS_MOBILE?512:768; // rayon d'éclairage (m) · résolution de la carte
+const LAMP_R=20,CROSS_R=34,LAMPLM=IS_MOBILE?768:1024; // rayon d'éclairage (m) · résolution de la carte
 const LAMPSPR=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d'),gr=g.createRadialGradient(64,64,0,64,64,64);
  gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.3,'rgba(255,255,255,.7)');gr.addColorStop(.62,'rgba(255,255,255,.26)');gr.addColorStop(.85,'rgba(255,255,255,.05)');gr.addColorStop(1,'rgba(255,255,255,0)');
  g.fillStyle=gr;g.fillRect(0,0,128,128);return c})();
@@ -411,9 +411,9 @@ function buildLights0(){
   const mk=(size,op)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',posA);g.setAttribute('color',lampCol);
    const m=new THREE.PointsMaterial({map:GLOW,color:0xffb866,vertexColors:true,size,sizeAttenuation:true,transparent:true,opacity:op,blending:THREE.AdditiveBlending,depthWrite:false});
    const pts=new THREE.Points(g,m);pts.frustumCulled=false;FX.add(pts);return m};
-  veilMat=mk(10,.2);haloMat=mk(3.2,.6); // voile diffus + cœur lumineux
-  poolMat=new THREE.MeshBasicMaterial({map:GLOW,color:0xffb866,transparent:true,opacity:.16,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-  poolIm=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),poolMat,n);const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),sc=new THREE.Vector3(13,1,13),pp=new THREE.Vector3();
+  veilMat=mk(6,.16);haloMat=mk(3.2,.6); // voile diffus + cœur lumineux
+  poolMat=new THREE.MeshBasicMaterial({map:GLOW,color:0xffb866,transparent:true,opacity:.22,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  poolIm=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),poolMat,n);const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),sc=new THREE.Vector3(19,1,19),pp=new THREE.Vector3();
   LAMPS.forEach((p,i)=>{m4.compose(pp.set(p.x,groundAt(p.x,p.z)+(p.bulb?.4:.12),p.z),q,sc);poolIm.setMatrixAt(i,m4)});
   poolIm.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(n*3),3);poolIm.instanceColor.setUsage(THREE.DynamicDrawUsage);
   poolIm.frustumCulled=false;FX.add(poolIm);
@@ -515,11 +515,13 @@ if(IS_MOBILE){r.shadowMap.type=THREE.PCFShadowMap;shApply(0)} // mobile : même 
 let _bootDone=false;
 function bootSet(t,p){const m=document.getElementById('bootM'),b=document.getElementById('bootBar');if(m)m.textContent=t;if(b)b.style.width=Math.round(Math.min(1,p)*100)+'%'}
 function bootHide(){if(_bootDone)return;_bootDone=true;const e=document.getElementById('boot');if(!e)return;e.style.opacity=0;e.style.pointerEvents='none';setTimeout(()=>e.remove(),900)}
-const TILEG=[];                      // {g:groupe, cast:[meshes], vis:bool, sh:bool}
-let TILECULL=false;
+const TILEG=[];                      // {g:groupe, cast:[meshes], vis:bool, sh:bool, bld:[bâtiments], px:boîtes lointaines, lod:bool}
+let TILECULL=false,_shOn=true,_shFlush=0,LODBOX=null,LODMAT=null;
+const LOD_D=340,LOD_H=40; // LOD : au-delà de LOD_D m, les bâtiments d'une tuile sont remplacés par de simples boîtes (12 triangles chacune)
+function setLod(t,on){if(on){for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false}}
 const TC_NEAR=150,TC_SHADOW=IS_MOBILE?300:450,TC_HYST=40;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
-function tileShowAll(){TILEG.forEach(t=>{t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
+function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
  if(!TILECULL||!TILEG.length||!MAP||!wrap)return;
  const s=wrap.scale.x,hx=box0.x*s/2*1.05+10,hz=box0.z*s/2*1.05+10,hy=box0.y*s*1.1+10;
@@ -529,8 +531,9 @@ function tileCull(){
   const cx=t.g.position.x*s,cz=t.g.position.z*s;
   _tcBB.min.set(cx-hx,-5,cz-hz);_tcBB.max.set(cx+hx,hy,cz+hz);
   const d=Math.hypot(Math.max(Math.abs(P.x-cx)-hx,0),Math.max(Math.abs(P.z-cz)-hz,0));
-  const vis=d<TC_NEAR||_tcFC.intersectsBox(_tcBB)||(sun.castShadow&&_tcFS.intersectsBox(_tcBB));
+  const vis=d<TC_NEAR||_tcFC.intersectsBox(_tcBB)||(_shOn&&_tcFS.intersectsBox(_tcBB));
   if(vis!==t.vis){t.vis=vis;t.g.visible=vis}
+  if(t.px){const want=t.lod?d>LOD_D-LOD_H:d>LOD_D+LOD_H;if(want!==t.lod){t.lod=want;setLod(t,want)}}
   const sh=t.sh?d<TC_SHADOW+TC_HYST:d<TC_SHADOW-TC_HYST; // hystérésis : pas d'aller-retour
   if(sh!==t.sh){t.sh=sh;for(const m of t.cast)m.castShadow=sh}}}
 
@@ -552,12 +555,13 @@ function makeSlots(o,sz){const un=findUnits(o);if(!un)return null;const lim=Math
  un.children.forEach((c,k)=>{const b=new THREE.Box3().setFromObject(c);if(b.isEmpty())return;const v=b.getSize(new THREE.Vector3()),ct=b.getCenter(new THREE.Vector3());
   if(Math.max(v.x,v.z)<lim*.3&&v.y>lim*.04&&Math.abs(ct.x)<sz.x*.42&&Math.abs(ct.z)<sz.z*.42)slots.push({k,w:v.x,d:v.z,h:v.y,cx:ct.x,cz:ct.z,y0:b.min.y,mw:c.matrixWorld.clone()})});
  return slots.length>=6?{path:pathOf(o,un),slots}:null}
-function fillTile(tg,o,info){const t=o.clone(true);tg.add(t);if(!info)return;const par=nodeAt(t,info.path),src=nodeAt(o,info.path),S=info.slots;
+function fillTile(tg,o,info){const t=o.clone(true),extra=[];tg.add(t);if(!info)return extra;const par=nodeAt(t,info.path),src=nodeAt(o,info.path),S=info.slots;
  for(const a of S){if(Math.random()>.55)continue;
   const cand=S.filter(b=>b!==a&&b.w<=a.w*1.1&&b.d<=a.d*1.1&&b.w>=a.w*.6&&b.d>=a.d*.6);if(!cand.length)continue;
   const b=pick(cand),c=src.children[b.k].clone(true),th=Math.random()<.5?0:Math.PI,m4=new THREE.Matrix4();
   const M=m4.makeTranslation(a.cx,a.y0,a.cz).multiply(new THREE.Matrix4().makeRotationY(th)).multiply(new THREE.Matrix4().makeTranslation(-b.cx,-b.y0,-b.cz)).multiply(b.mw);
-  c.matrix.copy(M);c.matrixAutoUpdate=false;c.matrixWorldNeedsUpdate=true;par.children[a.k].visible=false;tg.add(c)}}
+  c.matrix.copy(M);c.matrixAutoUpdate=false;c.matrixWorldNeedsUpdate=true;par.children[a.k].visible=false;tg.add(c);extra.push(c)}
+ return extra}
 
 // --- Alentours : tuiles du fichier SANS bâtiments (routes + trottoirs du fichier) + maisons procédurales ---
 const RING=0;                       // nombre d'anneaux de tuiles autour de la ville (1 = 5x5 au total)
@@ -680,6 +684,7 @@ function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;
 
 // ===== Joueur + PNJ =====
 const P={m:makeHuman(0xd8412f,0x2b3a55,0xe0b48f),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);
+{const blob=new THREE.Mesh(new THREE.CircleGeometry(.55,14).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.3,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));blob.position.y=.04;blob.userData.decal=true;blob.renderOrder=2;P.m.add(blob)} // fausse ombre ronde sous le joueur (gratuite)
 const npcGroup=new THREE.Group();scene.add(npcGroup);let npcs=[];
 const SHIRT=[0x3b6ea5,0x6a8f3c,0xe0a030,0x8a4fb0,0xc0c0c0,0x2f2f2f,0xb04040,0x30a0a0,0xf0f0f0],PANTS=[0x222831,0x3a3a3a,0x4a5a7a,0x6b5a40,0x1e2a44],SKIN=[0xf0c8a0,0xd9a577,0xa66e45,0x6b432a];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -1382,7 +1387,7 @@ function bakeInstances(o,glbs,pts,hm,rotOff,name,maxV,U,flat){
   mods.push({subs,mn:bb.min.y,cx:c.x,cz:c.z,H,nvt,hm:hm[idx]||1,ro:rotOff[idx]||0});console.log('['+name+' GLB '+idx+'] hauteur',H.toFixed(2),'sommets',nvt)});
  if(!mods.length)return 0;
  const pick=p=>{let h=Math.imul(Math.round(p.x*1000)^0x2c1b3c6d,0x85ebca6b)^Math.imul(Math.round(p.z*1000)^0x297a2d39,0xc2b2ae35);h^=h>>>13;h=Math.imul(h,0x27d4eb2f);h^=h>>>15;return h>>>0};
- let groups=mods.map(()=>[]);pts.forEach(p=>{p._h=pick(p);groups[p._h%mods.length].push(p)});
+ let groups=mods.map(()=>[]);pts.forEach(p=>{p._h=pick(p);groups[(p.grp!==undefined?p.grp:p._h)%mods.length].push(p)});
  groups=groups.map((l,mi)=>{const mx=Math.max(1,Math.floor(maxV/mods.length/mods[mi].nvt));if(l.length<=mx)return l;const st=Math.ceil(l.length/mx);return l.filter((_,i)=>i%st===0)});
  const grp=new THREE.Group();grp.name=name;
  const T1=new THREE.Matrix4(),R1=new THREE.Matrix4(),S1=new THREE.Matrix4(),T0=new THREE.Matrix4(),W=new THREE.Matrix4(),N3=new THREE.Matrix3(),v=new THREE.Vector3(),nv=new THREE.Vector3();
@@ -1439,7 +1444,8 @@ function placeHydrants(o,L,mpu){
    k.emissiveMap=null;k.emissive.setRGB(0,0,0);k.emissiveIntensity=0;
    if(!k.map&&!k.vertexColors&&(k.color.r+k.color.g+k.color.b)/3>.7)k.color.setHex(HYD_RED); // texture absente + couleur blanche → rouge bouche d'incendie
    k.needsUpdate=true;return k});c.material=Array.isArray(c.material)?arr:arr[0]})})}catch(e){console.warn('Bouches : matériau',e)}
- const n=bakeInstances(o,HYDGLB,pts,HYD_HM,HYD_ROT,'Bouches_GLB',HYD_MAX_VERTS,U);
+ {const mv=(p,m)=>{const x=p.x-Math.sin(p.rot)*m*U,z=p.z-Math.cos(p.rot)*m*U,i=Math.floor((x-C.x0)/C.cell),j=Math.floor((z-C.z0)/C.cell);if(isW(i,j)){p.x=x;p.z=z;p.y=C.YS[j*Dx+i];return true}return false};for(const p of pts)if(!mv(p,1.2))mv(p,.7)} // recul : derrière les bollards, plus sur le goudron
+  const n=bakeInstances(o,HYDGLB,pts,HYD_HM,HYD_ROT,'Bouches_GLB',HYD_MAX_VERTS,U);
  HYDDIAG+=' · GLB chargés '+HYDGLB.filter(Boolean).length+'/2'+(HYDERR.length?' (échec n°'+HYDERR.join(',')+')':'');console.log('[bouches d\'incendie]',HYDDIAG,'posées',n);return n}
 
 // ===== Feux tricolores : un poteau à CHAQUE coin de carrefour, tourné vers le centre du carrefour (comme dans une vraie ville) =====
@@ -1453,25 +1459,27 @@ const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recev
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
 const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
 const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=IS_MOBILE&&!/feuxglb/i.test(location.hash+location.search); // MOBILE : feux en modèle léger dessiné en code (le GLB lourd faisait planter) → #feuxglb pour tester le GLB // ajoute #sansfeux à l'adresse pour désactiver les feux
+const TLBULB=[];let _tlS=['',''];
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
-function tlFallback(){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
+function tlFallback(mi){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
  const g=new THREE.Group(),M=(c,e,ei)=>new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:.4,emissive:e||0,emissiveIntensity:ei||0});
  const dark=M(0x2b2e30),box=M(0x141414),add=(geo,m,x,y,z)=>{const me=new THREE.Mesh(geo,m);me.position.set(x,y,z);g.add(me);return me};
  add(new THREE.CylinderGeometry(.09,.11,5.3,10),dark,0,2.65,0);
  add(new THREE.BoxGeometry(.12,.12,2.3),dark,0,5.0,1.1);
  add(new THREE.BoxGeometry(.42,1.25,.36),box,0,4.3,2.0);
  const cols=[[0xff2a1a,4.72],[0xffb000,4.3],[0x22dd55,3.88]];
- for(const [c,y] of cols){const m=M(0x111111,c,1.4);for(const s of [1,-1])add(new THREE.SphereGeometry(.14,10,8),m,0,y,2.0+s*.17)}
+ for(const [c,y] of cols){const m=M(0x111111,c,1.4);(TLBULB[mi]=TLBULB[mi]||{})[c===0xff2a1a?'r':c===0xffb000?'a':'g']=m;for(const s of [1,-1])add(new THREE.SphereGeometry(.14,10,8),m,0,y,2.0+s*.17)}
  add(new THREE.BoxGeometry(.3,.5,.22),box,.05,2.6,.2); // petit boîtier piéton sur le poteau
  return g}
 function loadTrafficModels(){if(!TL_ON||TL_LITE)return Promise.resolve();
  const tryOne=(name,i)=>new Promise(res=>{let k=0;const next=()=>{if(k>=TL_DIRS.length){TLERR.push(i+1);console.warn('Feu GLB '+(i+1)+' : introuvable dans tous les dossiers essayés',name);res();return}
    const u=R2+'Trottoir/'+TL_DIRS[k++]+name;try{binLoader.load(u,g=>{TLGLB[i]=g.scene;TLSRC[i]=u;res()},undefined,()=>next())}catch(e){next()}};next()});
  return Promise.all(TL_NAMES.map(tryOne))}
+function tlTick(now){for(let g=0;g<2;g++){const b=TLBULB[g];if(!b)continue;const t=(((now+g*10)%20)+20)%20,st=t<8?'g':t<10?'a':'r';if(_tlS[g]===st)continue;_tlS[g]=st;b.g.emissiveIntensity=st==='g'?1.8:.04;b.a.emissiveIntensity=st==='a'?1.8:.04;b.r.emissiveIntensity=st==='r'?1.8:.04}}
 function placeTrafficLights(o,L,mpu){
  if(!TL_ON){TLDIAG='désactivés (#sansfeux)';return 0}
  const C=LCTX;if(!C){TLDIAG='carte routes/trottoirs indisponible';return 0}
- TLFB=[];for(let i=0;i<2;i++)if(!TLGLB[i]){TLGLB[i]=tlFallback();TLFB.push(i+1)} // si un GLB manque, on utilise le modèle de secours : les feux s'affichent TOUJOURS
+ TLFB=[];for(let i=0;i<2;i++)if(!TLGLB[i]){TLGLB[i]=tlFallback(i);TLFB.push(i+1)} // si un GLB manque, on utilise le modèle de secours : les feux s'affichent TOUJOURS
  const corners=BINCORNERS||[];if(!corners.length){TLDIAG='aucun coin de carrefour';return 0}
  const U=1/mpu,ok=(x,z)=>{const i=Math.floor((x-C.x0)/C.cell),j=Math.floor((z-C.z0)/C.cell);if(i<0||j<0||i>=C.Dx||j>=C.Dz)return null;const k=j*C.Dx+i;return (C.S[k]&&!C.R[k])?C.YS[k]:null};
  const free=(x,z,list,r)=>{for(const q of list||[])if((q.x-x)**2+(q.z-z)**2<(r*U)**2)return false;return true};
@@ -1486,7 +1494,7 @@ function placeTrafficLights(o,L,mpu){
     if(!free(x,z,L,1.0)||!free(x,z,BINPTS,.8)||!free(x,z,HYDPTS,1.0))continue;
     let far=true;for(const q of pts)if((q.x-x)**2+(q.z-z)**2<S2){far=false;break}if(!far)continue;best={x,z,y};break}
    if(!best){occ++;continue}
-   pts.push({x:best.x,z:best.z,y:best.y,rot:Math.atan2(g.cx-best.x,g.cz-best.z)})}} // tourné vers le CENTRE du carrefour
+   {const rot=Math.atan2(g.cx-best.x,g.cz-best.z);pts.push({x:best.x,z:best.z,y:best.y,rot,grp:(Math.sin(rot)*Math.cos(rot)>0)?0:1})}}} // grp : 2 groupes qui alternent (coins opposés = même couleur) // tourné vers le CENTRE du carrefour
  TLPTS=pts;TLDIAG='coins '+corners.length+' · carrefours '+inter+' (ignorés '+small+') · occupés '+occ+' · feux '+pts.length+' · GLB '+TLGLB.filter((g,i)=>g&&!TLFB.includes(i+1)).length+'/2'+(TLFB.length?' (modèle de secours n°'+TLFB.join(',')+')':'');
  if(!pts.length)return 0;
  const n=bakeInstances(o,TLGLB,pts,TL_HM,TL_ROT,'Feux_GLB',TL_MAX_VERTS,U,true);
@@ -1642,7 +1650,13 @@ function start(o){
  TX=Mi-mi+1;TZ=Mj-mj+1;const ci=(mi+Mi)/2,cj=(mj+Mj)/2; // ville recentrée sur l'origine
  for(const[i,j]of TL){const tg=new THREE.Group();
   tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1); // miroirs alternés : les routes se raccordent
-  if(i===0&&j===0)tg.add(o);else fillTile(tg,o,info);wrap.add(tg);{const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal)cast.push(c)});TILEG.push({g:tg,cast,vis:true,sh:true})}}
+  let ex=[];if(i===0&&j===0)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);
+  {const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal)cast.push(c)});const T={g:tg,cast,vis:true,sh:true,lod:false,px:null,bld:[]};
+   if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
+    if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}
+    const im=new THREE.InstancedMesh(LODBOX,LODMAT,info.slots.length),M4=new THREE.Matrix4(),Sc=new THREE.Vector3(),Q=new THREE.Quaternion(),Ps=new THREE.Vector3();
+    info.slots.forEach((a,n)=>{M4.compose(Ps.set(a.cx,a.y0,a.cz),Q,Sc.set(a.w,a.h,a.d));im.setMatrixAt(n,M4)});im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.visible=false;im.castShadow=false;im.receiveShadow=false;im.name='LOD_boites';im.userData.decal=true;tg.add(im);T.px=im}catch(e){console.warn('LOD',e)}}
+   TILEG.push(T)}}
  outerG=new THREE.Group();const R=cc+RING;
  for(let i=-R;i<=R;i++)for(let j=-R;j<=R;j++){if(Math.abs(i)<=cc&&Math.abs(j)<=cc)continue;
   const tg=new THREE.Group();tg.position.set(i*sz.x,0,j*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1);
@@ -1690,7 +1704,8 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
  else{cam.position.set(0,60,120);cam.lookAt(0,0,0)}
  todStep(dt,now);perfStep(raw,now);
  INTERIORS.api.light(sun,hemi);
- {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher');if(sun.castShadow!==shWant)sun.castShadow=shWant; // pas d'ombres la nuit / à l'aube / au lever : moins de calcul
- tileCull();shAdapt();r.shadowMap.needsUpdate=shWant&&(!MAP||SH_K===1||((++_shF)%SH_K===0));
+ {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher'); // pas d'ombres la nuit / à l'aube / au lever
+ if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
+ tlTick(now);tileCull();shAdapt();r.shadowMap.needsUpdate=!MAP||(shWant?(SH_K===1||((++_shF)%SH_K===0)):_shFlush-->0);
  try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
 </script></body></html>
