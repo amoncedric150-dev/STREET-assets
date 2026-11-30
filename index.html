@@ -77,7 +77,7 @@ const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=true; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
+let SHADOWS=false; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
