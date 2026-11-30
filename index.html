@@ -69,7 +69,7 @@ const SKY={bg:SKY_BG_DATA,env:SKY_ENV_DATA,
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
 const cam=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.5,4000);
 const r=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-r.setPixelRatio(Math.min(devicePixelRatio||1,1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
+r.setPixelRatio(Math.min(devicePixelRatio||1,1));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
 document.body.prepend(r.domElement);
 r.debug.onShaderError=(gl,p,vs,fs)=>{try{msg.style.opacity=1;msg.textContent='ERREUR SHADER : '+(gl.getProgramInfoLog(p)||'')+' '+(gl.getShaderInfoLog(vs)||'')+' '+(gl.getShaderInfoLog(fs)||'')}catch(e){}};
 const hemi=new THREE.HemisphereLight(0xcfe4ff,0x8a8f94,SKY.hemiI);scene.add(hemi);
@@ -519,7 +519,7 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[2048,64,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
+const SH_T=[IS_MOBILE?[1024,55,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
  if(sun.shadow.mapSize.x!==SH_N){sun.shadow.mapSize.set(SH_N,SH_N);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}
