@@ -68,7 +68,7 @@ const SKY={bg:SKY_BG_DATA,env:SKY_ENV_DATA,
  sunI:2.1,envI:1.0,hemiI:0.25,expo:1.15,fog:0xb9c6cb};
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
 const cam=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.5,4000);
-const r=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+const r=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 r.setPixelRatio(Math.min(devicePixelRatio||1,1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
 document.body.prepend(r.domElement);
 r.debug.onShaderError=(gl,p,vs,fs)=>{try{msg.style.opacity=1;msg.textContent='ERREUR SHADER : '+(gl.getProgramInfoLog(p)||'')+' '+(gl.getShaderInfoLog(vs)||'')+' '+(gl.getShaderInfoLog(fs)||'')}catch(e){}};
@@ -246,10 +246,15 @@ function patchWindows(m,full){
    .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+WINGLSL)};
  composeBC(m)}
 // un seul onBeforeCompile par matériau : fenêtres (winBC) + lumière des lampadaires (lampOn), dans cet ordre
-const DECALBC=sh=>{sh.vertexShader=sh.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\ngl_Position.z-=0.035/gl_Position.w;')}; // décalage de profondeur constant en mètres (pas en « unités » qui grossissent avec la distance)
+const LINE_PX={value:0.0009}; // taille d'un pixel à 1 m de la caméra (mise à jour à chaque image dans la boucle de rendu)
+const DECALBC=sh=>{ // traits au sol : (1) biais de profondeur qui GRANDIT avec la distance (la précision du depth-buffer, elle, se dégrade au carré) (2) fondu quand le trait fait moins d'un pixel (sinon il scintille)
+  // biais en mètres Δ(z)=D0+D1·z+D2·z²  ⇒ décalage clip-space = D0/w + D1 + D2·w   (w = profondeur de vue)
+  sh.uniforms.uLinePx=LINE_PX;
+  sh.vertexShader=sh.vertexShader.replace('void main() {','varying float vLD;\nvoid main() {').replace('#include <project_vertex>','#include <project_vertex>\ngl_Position.z-=0.04/gl_Position.w+0.0015+0.0000025*gl_Position.w;\nvLD=gl_Position.w;');
+  sh.fragmentShader=sh.fragmentShader.replace('void main() {','uniform float uLinePx;\nvarying float vLD;\nvoid main() {').replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.a*=1.0-smoothstep(0.09,0.20,vLD*uLinePx);')};
 function composeBC(m){const w=m.userData.winBC,l=m.userData.lampOn,q=m.userData.swBC,t=m.userData.stBC,dc=m.userData.decalBC;
  m.onBeforeCompile=sh=>{if(dc)dc(sh);if(q)q(sh);if(t)t(sh);if(w)w(sh);if(l)lampBC(sh)};
- m.customProgramCacheKey=()=>(w?'win6'+(m.map?'m':'g'):'')+(l?'|lamp4':'')+(q?'|sw1':'')+(dc?'|dc1':'')+(t?'|st1'+(t.sw?'s':''):'');m.needsUpdate=true}
+ m.customProgramCacheKey=()=>(w?'win6'+(m.map?'m':'g'):'')+(l?'|lamp4':'')+(q?'|sw1':'')+(dc?'|dc2':'')+(t?'|st1'+(t.sw?'s':''):'');m.needsUpdate=true}
 // --- carte des fenêtres d'une texture (calculée une seule fois par image, une texture par « tick » pour ne pas figer le téléphone)
 const NEUTRAL=new THREE.DataTexture(new Uint8Array([128,128,128,0]),1,1,THREE.RGBAFormat);NEUTRAL.needsUpdate=true;
 const MASKS=new Map(),MQ=[];let mBusy=false,NWMAP=0;
@@ -1115,7 +1120,7 @@ function mkCanvasTex(w,h,draw,srgb){const c=document.createElement('canvas');c.w
 
 // ===== Traits d'origine du modèle (CityGen_lanes_*) : on les GARDE (déjà bien placés) et on leur applique TES textures =====
 function reskinLines(o,mpu){let n=0;const tl=new THREE.TextureLoader(),T={};
- const tex=src=>{const t=tl.load(src);t.encoding=THREE.sRGBEncoding;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(IS_MOBILE?2:16,r.capabilities.getMaxAnisotropy());return t};
+ const tex=src=>{const t=tl.load(src);t.encoding=THREE.sRGBEncoding;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,r.capabilities.getMaxAnisotropy());return t};
  T.w=tex(MK_IMG.white);T.y=tex(MK_IMG.yellow);const TILE=0.6; // 1 répétition de texture = 2 m (change ici)
  o.traverse(c=>{if(!c.isMesh||!c.geometry||!c.geometry.attributes.position)return;const ms=[].concat(c.material).filter(Boolean);
   if(!ms.length||!ms.every(x=>OLDLINE_RE.test(x.name||'')))return;
@@ -1124,6 +1129,26 @@ function reskinLines(o,mpu){let n=0;const tl=new THREE.TextureLoader(),T={};
   c.geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));
   const nm=ms.map(m=>{const q=m.clone();q.map=/secondary/i.test(m.name||'')?T.y:T.w;q.color.set(0xffffff);q.transparent=true;q.alphaTest=.03;q.depthWrite=false;q.side=THREE.DoubleSide;q.polygonOffset=false;q.polygonOffsetFactor=0;q.polygonOffsetUnits=0;q.userData.decalBC=DECALBC;composeBC(q);return q});
   c.material=Array.isArray(c.material)?nm:nm[0];c.userData.decal=true;c.renderOrder=2;n++});
+ // ---- HAUTEUR : traits posés juste au-dessus du goudron (mesure sur le modèle, correction si besoin) ----
+ try{
+  const LIFT=0.015; // 1,5 cm au-dessus du goudron : invisible, mais évite tout contact exact avec la dalle
+  o.updateMatrixWorld(true);
+  const rb=new THREE.Box3(),tb=new THREE.Box3();let road=false;
+  o.traverse(c=>{if(!c.isMesh||!c.geometry)return;const ms=[].concat(c.material).filter(Boolean);if(ms.length&&ms.every(x=>ST_RE.test(x.name||''))){tb.setFromObject(c);if(road)rb.union(tb);else{rb.copy(tb);road=true}}});
+  if(!road)console.log('[traits] hauteur : goudron introuvable, hauteur des traits inchangée');
+  else if((rb.max.y-rb.min.y)*mpu>0.15)console.log('[traits] hauteur : goudron non plat ('+((rb.max.y-rb.min.y)*mpu).toFixed(2)+' m), hauteur des traits inchangée');
+  else{
+   const want=rb.max.y+LIFT/mpu,done=new Set();let moved=0,skipped=0,mn=1e9,mx=-1e9;
+   o.traverse(c=>{if(!c.isMesh||!c.userData.decal||!c.geometry||done.has(c.geometry))return;const ms=[].concat(c.material).filter(Boolean);if(!ms.length||!ms.every(x=>OLDLINE_RE.test(x.name||'')))return;
+    done.add(c.geometry);const pa=c.geometry.attributes.position,e=c.matrixWorld.elements;tb.setFromObject(c);
+    const dy=(tb.min.y-rb.max.y)*mpu;mn=Math.min(mn,dy);mx=Math.max(mx,dy);
+    if(Math.abs(dy)>0.25)return; // autre niveau (pont, sous-sol…) : on n'y touche pas
+    if(Math.abs(tb.min.y-want)*mpu<0.003)return; // déjà à la bonne hauteur
+    if(!(pa&&pa.isBufferAttribute&&!pa.normalized&&pa.array instanceof Float32Array)||!(e[5]>1e-9)||Math.abs(e[4])>1e-6*e[5]||Math.abs(e[6])>1e-6*e[5]){skipped++;return}
+    const d=(want-tb.min.y)/e[5];for(let i=0;i<pa.count;i++)pa.setY(i,pa.getY(i)+d);pa.needsUpdate=true;c.geometry.computeBoundingBox();c.geometry.computeBoundingSphere();moved++});
+   console.log('[traits] hauteur : écart mesuré traits/goudron de '+(mn*100).toFixed(1)+' à '+(mx*100).toFixed(1)+' cm · '+moved+' maillage(s) remis à +'+(LIFT*100).toFixed(1)+' cm'+(skipped?' · '+skipped+' ignoré(s) (repère incompatible)':''));
+  }
+ }catch(e){console.warn('[traits] hauteur',e)}
  console.log('[traits] retexturés :',n);return n}
 
 // ===== Lampadaires GLB : posés exactement là où étaient les anciens (lus dans Object_30/32 AVANT leur suppression) · 1 seul modèle par emplacement =====
@@ -1707,5 +1732,5 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
  {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher'); // pas d'ombres la nuit / à l'aube / au lever
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
  tlTick(now);tileCull();shAdapt();r.shadowMap.needsUpdate=!MAP||(shWant?(SH_K===1||((++_shF)%SH_K===0)):_shFlush-->0);
- try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
+ LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
 </script></body></html>
