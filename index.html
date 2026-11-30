@@ -437,11 +437,11 @@ function updateLampFX(now,Lv){
 // ombre du soleil / de la lune : la caméra d'ombre suit le joueur, calée sur la grille de texels DANS L'ESPACE DE LA LUMIÈRE (pas de scintillement pendant que le soleil tourne)
 let SH_FIXED=(()=>{try{return localStorage.getItem('ny_shfix')!=='0'}catch(e){return true}})();
 const SHV=new THREE.Vector3(0,1,0),SHFIX=new THREE.Vector3();let SHW=0,_shT=0,_shFixOK=false;
-// direction de la lumière du soleil utilisée pour l'ombre ET l'éclairage : FIXE pendant la journée (aucun saut, aucun recalcul dû au soleil), fondu doux de ~2 s depuis/vers le vrai soleil
+// direction de la lumière du soleil utilisée pour l'ombre ET l'éclairage : FIXE pendant « Jour » (aucun saut), puis fondu doux (~5 s) vers le vrai soleil au coucher
 function shDirStep(){const now=performance.now()/1000,dt=Math.min(.1,Math.max(0,now-_shT));_shT=now;
  if(!_shFixOK){const az=azSun(12)*DEG,el=50*DEG;SHFIX.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az));_shFixOK=true} // midi, soleil haut (50°)
- const want=SH_FIXED&&SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher')?1:0;
- SHW+=(want-SHW)*Math.min(1,dt*1.5);if(Math.abs(want-SHW)<.002)SHW=want;
+ const want=SH_FIXED&&SHADOWS&&TOD.label==='Jour'?1:0; // « Coucher » : on revient à l'angle réel du soleil
+ SHW+=(want-SHW)*Math.min(1,dt*.6);if(Math.abs(want-SHW)<.002)SHW=want;
  if(SHW<=0)SHV.copy(SUNDIR);else SHV.copy(SUNDIR).lerp(SHFIX,SHW).normalize()}
 function placeSun(){
   shDirStep();
@@ -1512,7 +1512,7 @@ const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même ca
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
 const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
-const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=IS_MOBILE&&!/feuxglb/i.test(location.hash+location.search); // MOBILE : feux en modèle léger dessiné en code (le GLB lourd faisait planter) → #feuxglb pour tester le GLB // ajoute #sansfeux à l'adresse pour désactiver les feux
+const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=/feuxlite/i.test(location.hash+location.search); // feux GLB ACTIFS par défaut (garde-fou : TL_MAX_VERTS) → ajoute #feuxlite à l'adresse pour revenir au modèle léger dessiné en code si ça plante sur téléphone // ajoute #sansfeux à l'adresse pour désactiver les feux
 const TLBULB=[];let _tlS=['',''];
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(mi){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
@@ -1520,16 +1520,21 @@ function tlFallback(mi){ // modèle de secours dessiné en code : poteau + bras 
  const dark=M(0x2b2e30),box=M(0x141414),add=(geo,m,x,y,z)=>{const me=new THREE.Mesh(geo,m);me.position.set(x,y,z);g.add(me);return me};
  add(new THREE.CylinderGeometry(.09,.11,5.3,10),dark,0,2.65,0);
  add(new THREE.BoxGeometry(.12,.12,2.3),dark,0,5.0,1.1);
- add(new THREE.BoxGeometry(.42,1.25,.36),box,0,4.3,2.0);
- const cols=[[0xff2a1a,4.72],[0xffb000,4.3],[0x22dd55,3.88]];
- for(const [c,y] of cols){const m=M(0x111111,c,1.4);(TLBULB[mi]=TLBULB[mi]||{})[c===0xff2a1a?'r':c===0xffb000?'a':'g']=m;for(const s of [1,-1])add(new THREE.SphereGeometry(.14,10,8),m,0,y,2.0+s*.17)}
+ add(new THREE.BoxGeometry(.52,1.42,.36),box,0,4.3,2.0);
+ const cols=[[0xff0000,4.72],[0xff4300,4.3],[0x00ff14,3.88]]; // valeurs LINÉAIRES : rouge pur, orange franc, vert vif (avant : pastel après conversion sRGB + tone mapping)
+ const DK={0xff0000:0x2a0000,0xff4300:0x2a1200,0x00ff14:0x002a08};
+ for(const [c,y] of cols){const m=M(DK[c],c,1);m.toneMapped=false;m.roughness=.35;m.metalness=0;(TLBULB[mi]=TLBULB[mi]||{})[c===0xff0000?'r':c===0xff4300?'a':'g']=m;for(const s of [1,-1])add(new THREE.SphereGeometry(.2,12,10),m,0,y,2.0+s*.17)}
  add(new THREE.BoxGeometry(.3,.5,.22),box,.05,2.6,.2); // petit boîtier piéton sur le poteau
  return g}
 function loadTrafficModels(){if(!TL_ON||TL_LITE)return Promise.resolve();
  const tryOne=(name,i)=>new Promise(res=>{let k=0;const next=()=>{if(k>=TL_DIRS.length){TLERR.push(i+1);console.warn('Feu GLB '+(i+1)+' : introuvable dans tous les dossiers essayés',name);res();return}
    const u=R2+'Trottoir/'+TL_DIRS[k++]+name;try{binLoader.load(u,g=>{TLGLB[i]=g.scene;TLSRC[i]=u;res()},undefined,()=>next())}catch(e){next()}};next()});
  return Promise.all(TL_NAMES.map(tryOne))}
-function tlTick(now){for(let g=0;g<2;g++){const b=TLBULB[g];if(!b)continue;const t=(((now+g*10)%20)+20)%20,st=t<8?'g':t<10?'a':'r';if(_tlS[g]===st)continue;_tlS[g]=st;b.g.emissiveIntensity=st==='g'?1.8:.04;b.a.emissiveIntensity=st==='a'?1.8:.04;b.r.emissiveIntensity=st==='r'?1.8:.04}}
+function tlTick(now){for(let g=0;g<2;g++){const b=TLBULB[g];if(!b)continue;const t=(((now+g*10)%20)+20)%20,st=t<8?'g':t<10?'a':'r';if(_tlS[g]===st)continue;_tlS[g]=st;b.g.emissiveIntensity=st==='g'?1:.05;b.a.emissiveIntensity=st==='a'?1:.05;b.r.emissiveIntensity=st==='r'?1:.05}}
+function tlBoost(sc){ // matériaux de lampes du GLB (repérés par leur nom : red/rouge, green/vert, orange/amber/yellow) → émissifs, hors tone mapping (couleurs franches). Les noms trouvés sont écrits dans la console.
+ const seen=new Set(),names=[];sc.traverse(c=>{if(!c.isMesh)return;[].concat(c.material).forEach(m=>{if(!m||seen.has(m))return;seen.add(m);const n=m.name||'(sans nom)';names.push(n);
+  if(/red|rouge|green|vert|orange|amber|ambre|yellow|jaune/i.test(n)&&m.color){if(m.emissive){m.emissive.copy(m.color);m.emissiveIntensity=1}m.toneMapped=false;m.needsUpdate=true}})});
+ console.log('[feux GLB] matériaux :',names.join(' | '))}
 function placeTrafficLights(o,L,mpu){
  if(!TL_ON){TLDIAG='désactivés (#sansfeux)';return 0}
  const C=LCTX;if(!C){TLDIAG='carte routes/trottoirs indisponible';return 0}
@@ -1551,6 +1556,7 @@ function placeTrafficLights(o,L,mpu){
    {const rot=Math.atan2(g.cx-best.x,g.cz-best.z);pts.push({x:best.x,z:best.z,y:best.y,rot,grp:(Math.sin(rot)*Math.cos(rot)>0)?0:1})}}} // grp : 2 groupes qui alternent (coins opposés = même couleur) // tourné vers le CENTRE du carrefour
  TLPTS=pts;TLDIAG='coins '+corners.length+' · carrefours '+inter+' (ignorés '+small+') · occupés '+occ+' · feux '+pts.length+' · GLB '+TLGLB.filter((g,i)=>g&&!TLFB.includes(i+1)).length+'/2'+(TLFB.length?' (modèle de secours n°'+TLFB.join(',')+')':'');
  if(!pts.length)return 0;
+ TLGLB.forEach((g,i)=>{if(g&&!TLFB.includes(i+1))tlBoost(g)}); // lumières colorées bien visibles (rouge / orange / vert)
  const n=bakeInstances(o,TLGLB,pts,TL_HM,TL_ROT,'Feux_GLB',TL_MAX_VERTS,U,true);
  console.log('[feux tricolores]',TLDIAG,'posés',n,TLSRC);return n}
 // ===== Bollards : rangées régulières au bord de la route, ENTRE deux lampadaires voisins (espacement identique, centré, comme à New York) =====
@@ -1749,7 +1755,7 @@ function shadowRefresh(want,now){
  if(!MAP)return true;
  if(!want)return _shFlush-->0;
  if(SHC.map!==MAP){SHC.map=MAP;SHC.dirty=true}
- if(SHC.dirty||Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.3||SHV.dot(SHC.dir)<Math.cos(2.5*DEG)||now-SHC.last>8){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
+ if(SHC.dirty||Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.3||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:1.5)*DEG)||now-SHC.last>8){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
  return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
