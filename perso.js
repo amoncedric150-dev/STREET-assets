@@ -124,8 +124,9 @@ function installerSol(root){
  root.traverse(o=>{
   if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.skinIndex||!o.skeleton)return;
   const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bs=o.skeleton.bones,idx=[];
+  const C=(at,i,k)=>k===0?at.getX(i):k===1?at.getY(i):k===2?at.getZ(i):at.getW(i); // getComponent n'existe pas dans three r147
   for(let i=0;i<si.count;i+=2){let best=0,bw=-1;
-   for(let k=0;k<4;k++){const w=sw.getComponent(i,k);if(w>bw){bw=w;best=si.getComponent(i,k)}}
+   for(let k=0;k<4;k++){const w=C(sw,i,k);if(w>bw){bw=w;best=C(si,i,k)}}
    if(bw>.5&&pieds.has(bs[best]))idx.push(i)}
   if(idx.length)lots.push({m:o,idx})});
  if(!lots.length)return null;
@@ -194,7 +195,7 @@ PERSO.initPlayer=function(P){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-   PERSO.sol=installerSol(root);
+   try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
