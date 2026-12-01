@@ -10,9 +10,9 @@
 const CFG={
  // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
  // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
- modele:[
-  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch06_nonPBR-compressed.glb',
-  'Ch06_nonPBR-compressed.glb'],
+ modele:[   // version allégée (0,5 Mo au lieu de 19 Mo) : l'ancienne est volontairement absente, elle faisait planter Safari
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch06_light.glb',
+  'Ch06_light.glb'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Idle.fbx','Idle.fbx'],
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
@@ -76,10 +76,14 @@ function retarget(clip,bones,nom){
 // ---------- joueur ----------
 const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 
+// On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
+function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
+ if(pret||Date.now()-t0>90000)setTimeout(ok,1500);else setTimeout(w,500)})()})}
+
 PERSO.initPlayer=function(P){
  PERSO.P=P;
  if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');return}
- charger(getGLTF(),CFG.modele).then(gltf=>{
+ villePrete().then(()=>charger(getGLTF(),CFG.modele)).then(gltf=>{
   const root=gltf.scene;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
