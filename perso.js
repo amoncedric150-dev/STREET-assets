@@ -25,6 +25,7 @@ const CFG={
  vitesseMarche:1.5,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:5.5,    // idem pour la course
  doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
+ ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -59,17 +60,27 @@ const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(
 
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const cle=n=>String(n).replace(/^mixamorig\d*[:_]?/,'');
-function retarget(clip,bones,nom,srcRoot,tgtRoot){
+// rotation monde d'un objet, exprimée dans le repère de SON modèle : indépendante de l'échelle / de l'orientation du conteneur
+const _qr=new THREE.Quaternion();
+function relQ(o,root,out){
+ if(!o||o===root)return out.identity();
+ o.getWorldQuaternion(out);
+ root.getWorldQuaternion(_qr).invert();
+ return out.premultiply(_qr)}
+// pose de repos du personnage, mesurée UNE SEULE FOIS avant toute animation
+// (avant : elle était relue à chaque chargement de clip, donc pendant que « idle » jouait déjà → bras repliés dans le dos)
+function relever(root,bones){
+ root.updateMatrixWorld(true);
+ const m=new Map();
+ bones.forEach(b=>m.set(b,{W:relQ(b,root,new THREE.Quaternion()),P:relQ(b.parent,root,new THREE.Quaternion())}));
+ return m}
+function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
  // Formule : q_cible = Pcible⁻¹ · Psource · q_source · Wsource⁻¹ · Wcible
- // (P = rotation monde du parent au repos, W = rotation monde de l'os au repos).
- // Si les deux squelettes ont la même pose de repos, le résultat est identique à q_source (rien ne change).
- // Sinon (os orientés différemment) on évite le personnage « plié en deux ».
+ // (P = rotation du parent au repos, W = rotation de l'os au repos, toutes deux dans le repère de leur modèle).
  const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
  const srcPar=new Map();
  if(srcRoot){srcRoot.updateMatrixWorld(true);srcRoot.traverse(o=>{if(o.isBone)srcPar.set(cle(o.name),o)})}
- if(tgtRoot)tgtRoot.updateMatrixWorld(true);
- const qa=new THREE.Quaternion(),qb=new THREE.Quaternion(),qc=new THREE.Quaternion(),qd=new THREE.Quaternion();
- const worldQ=(o,out)=>o?o.getWorldQuaternion(out):out.identity();
+ const qa=new THREE.Quaternion(),qb=new THREE.Quaternion();
  const tracks=[];let perdus=0;
  clip.tracks.forEach(t=>{
   const i=t.name.indexOf('.');if(i<0)return;
@@ -79,11 +90,10 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot){
   if(CFG.doigtsRepos&&/(thumb|index|middle|ring|pinky)\d/i.test(k))return;
   if(!bone){perdus++;return}
   const nt=t.clone();nt.name=bone.name+'.quaternion';
-  const sb=srcPar.get(k);
-  if(sb){
-   const Ps=worldQ(sb.parent,new THREE.Quaternion()),Ws=worldQ(sb,new THREE.Quaternion());
-   const Pt=worldQ(bone.parent,new THREE.Quaternion()),Wt=worldQ(bone,new THREE.Quaternion());
-   const left=Pt.clone().invert().multiply(Ps),right=Ws.clone().invert().multiply(Wt);
+  const sb=srcPar.get(k),rt=rest&&rest.get(bone);
+  if(sb&&rt){
+   const Ps=relQ(sb.parent,srcRoot,new THREE.Quaternion()),Ws=relQ(sb,srcRoot,new THREE.Quaternion());
+   const left=rt.P.clone().invert().multiply(Ps),right=Ws.clone().invert().multiply(rt.W);
    const v=nt.values;
    for(let j=0;j<v.length;j+=4){
     qa.set(v[j],v[j+1],v[j+2],v[j+3]);
@@ -101,7 +111,8 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot){
 // (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
 const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.02,.024,.035)}};
 function lumiere(m){
- if(!m||m.userData.persoLum)return;m.userData.persoLum=true;
+ if(!m||m.userData.persoLum)return;m.userData.persoLum=true;m.userData.lampOn=true; // lampOn : le jeu (patchLampLight) ne remplace plus ce shader par le sien
+
  m.onBeforeCompile=sh=>{
   try{
    Object.assign(sh.uniforms,PUNI);
@@ -115,6 +126,20 @@ function lumiere(m){
   }catch(e){warn('lumière',e)}};
  m.customProgramCacheKey=()=>'persoLum';
  m.needsUpdate=true}
+
+// ---------- matériau : garantit que le personnage réagit au soleil, à l'hémisphère et au ciel ----------
+function standard(m){
+ if(!m||m.isMeshStandardMaterial||m.isMeshPhysicalMaterial)return m;
+ // matériau « sans lumière » (Basic / unlit) : on le remplace par un matériau éclairé en gardant la texture
+ const n=new THREE.MeshStandardMaterial({name:m.name,map:m.map||null,color:m.color?m.color.clone():new THREE.Color(1,1,1),transparent:!!m.transparent,opacity:m.opacity,alphaTest:m.alphaTest||0,side:m.side,roughness:.75,metalness:0});
+ return n}
+function eclairer(m){
+ if(!m)return;
+ m.vertexColors=false;                                   // couleurs de sommets noires = personnage sombre quelle que soit la lumière
+ if(m.emissive)m.emissive.setRGB(0,0,0);m.emissiveMap=null;if(m.emissiveIntensity!==undefined)m.emissiveIntensity=0;
+ m.aoMap=null;m.lightMap=null;m.flatShading=false;
+ if(m.color&&m.map&&(m.color.r+m.color.g+m.color.b)/3<.3)m.color.setRGB(1,1,1); // teinte quasi noire × texture = noir
+ if(m.envMapIntensity!==undefined)m.envMapIntensity=1}
 
 // ---------- pieds au sol : on suit les VRAIS sommets de la peau des pieds (pas seulement les os) ----------
 function installerSol(root){
@@ -170,12 +195,14 @@ PERSO.initPlayer=function(P){
    if(o.isMesh){
     o.frustumCulled=false;          // un mesh animé peut sortir de sa boîte de départ : on ne le masque jamais par erreur
     o.castShadow=false;o.receiveShadow=false;o.userData.noCast=true; // l'ombre au sol est déjà gérée par le jeu
+    if(o.geometry&&!o.geometry.attributes.normal)o.geometry.computeVertexNormals(); // sans normales : aucune lumière ne peut se poser dessus
+    o.material=Array.isArray(o.material)?o.material.map(standard):standard(o.material);
     const ms=[].concat(o.material);
     ms.forEach(m=>{
      if(!m)return;
+     eclairer(m);
      if(m.map)m.map.anisotropy=Math.min(4,m.map.anisotropy||4);
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
-     if(m.envMapIntensity!==undefined)m.envMapIntensity=.9;
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
      lumiere(m);
@@ -183,6 +210,8 @@ PERSO.initPlayer=function(P){
      m.needsUpdate=true})}
   });
   if(!bones.length)throw new Error('aucun os dans le modèle');
+  holder.updateMatrixWorld(true);
+  const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
 
   // animations (FBX)
   const fbx=THREE.FBXLoader?new THREE.FBXLoader():null;
@@ -190,7 +219,7 @@ PERSO.initPlayer=function(P){
   const noms=Object.keys(CFG.anims);
   const mixer=new THREE.AnimationMixer(root);
   const ajouter=(k,clip,src)=>{if(!clip)return;
-   const a=mixer.clipAction(retarget(clip,bones,k,src,root));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
+   const a=mixer.clipAction(retarget(clip,bones,k,src,root,REST));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
@@ -229,6 +258,10 @@ PERSO.update=function(P,dt){
  want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
  PERSO.mixer.update(dt);
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
+ // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
+ try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
+  const k=CFG.ambiance,hi=hemi.intensity*k,si=(sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0))*k*.4;
+  PUNI.uPAmb.value.set(.02+hemi.color.r*hi+sun.color.r*si,.024+hemi.color.g*hi+sun.color.g*si,.035+hemi.color.b*hi+sun.color.b*si)}}catch(e){}
  // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
