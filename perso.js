@@ -32,7 +32,7 @@ const CFG={
 const log=(...a)=>CFG.debug&&console.log('[PERSO]',...a);
 const warn=(...a)=>console.warn('[PERSO]',...a);
 
-function status(txt){try{if(typeof msg!=='undefined'&&msg){msg.style.opacity=1;msg.textContent=txt;setTimeout(()=>{try{msg.style.opacity=0}catch(e){}},6000)}}catch(e){}}
+function status(txt,ms){try{if(typeof msg!=='undefined'&&msg){msg.style.opacity=1;msg.textContent=txt;setTimeout(()=>{try{msg.style.opacity=0}catch(e){}},ms||6000)}}catch(e){}}
 
 // ---------- chargeurs ----------
 let gltfLoader=null;
@@ -205,7 +205,7 @@ PERSO.initPlayer=function(P){
    .catch(e=>warn('animation',k,e.message))))
    .then(()=>{montrer();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations)')});
  }).catch(e=>{warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
- status('Personnage : '+e.message+' (bonhomme d’origine conservé)')});
+ status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
 };
 
 // ---------- à appeler à chaque image ----------

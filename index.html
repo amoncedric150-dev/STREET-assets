@@ -47,7 +47,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="runtime.js"></script>
-<script src="perso.js?v=3"></script>
+<script src="perso.js?v=4"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -72,10 +72,8 @@ const SKY={bg:SKY_BG_DATA,env:SKY_ENV_DATA,
 // ===== MODE SÛR : détecte un plantage de Safari au lancement précédent (le marqueur n'est effacé que quand la page se ferme ou passe en arrière-plan normalement) et relance en version légère : sans MSAA, sans ombres, feux en modèle léger.
 // Adresse + #modesur = forcer le mode sûr · + #normal = revenir au mode normal · + #sansmsaa / #sansombre / #feuxglb = régler un élément à la main
 const MODESUR=(()=>{let sf=false;try{const H=location.hash+location.search,st=localStorage;
- if(/normal/i.test(H)){st.removeItem('ny_safe')}
- else if(/modesur/i.test(H)||st.getItem('ny_safe')==='1'||st.getItem('ny_run')==='1'){sf=true;st.setItem('ny_safe','1')}
- st.setItem('ny_run','1');
- const clr=()=>{try{st.removeItem('ny_run')}catch(e){}};addEventListener('pagehide',clr);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')clr();else try{st.setItem('ny_run','1')}catch(e){}});
+ if(/modesur/i.test(H)){sf=true} /* le mode sûr n'est plus jamais automatique : seulement si tu ajoutes #modesur à l'adresse */
+ else{st.removeItem('ny_safe');st.removeItem('ny_run')}
  if(sf)document.addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.textContent='Mode sûr activé (un plantage a été détecté). Ajoute #normal à l’adresse pour le désactiver.';d.style.cssText='position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));z-index:99;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.75);color:#fff;font:12px system-ui;text-align:center;pointer-events:none;transition:opacity 1s';document.body.appendChild(d);setTimeout(()=>{d.style.opacity=0},9000)})
 }catch(e){}return sf})();
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
