@@ -25,7 +25,7 @@ const MAX_ITEM_BYTES = 500 * 1024 * 1024;
 const DUP_WAIT_MS = 60000;
 
 // Fichiers du même domaine que ton jeu qui peuvent être mis en cache (jamais .html / .js / .css : le code reste toujours frais)
-const SAME_ORIGIN_EXT = /\.(glb|gltf|bin|png|jpe?g|webp|gif|avif|ktx2|basis|hdr|exr|wasm)$/i;
+const SAME_ORIGIN_EXT = /\.(glb|gltf|fbx|bin|png|jpe?g|webp|gif|avif|ktx2|basis|hdr|exr|wasm)$/i;
 
 function cacheable(url) {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;

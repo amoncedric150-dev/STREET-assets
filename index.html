@@ -44,7 +44,10 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script src="furniture.js"></script>
 <script src="layout_apartment.js"></script>
 <script src="models.js"></script>
+<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
+<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="runtime.js"></script>
+<script src="perso.js"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -718,7 +721,7 @@ function groundAtCity(x,z){const k=cellAt(x,z);return k>=0?MAP.GH[k]:MAP.g}
 function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;const h=houseAt(x,z,0);return h?MAP.g+h.h:-1e9}
 
 // ===== Joueur + PNJ =====
-const P={m:makeHuman(0xd8412f,0x2b3a55,0xe0b48f),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);
+const P={m:makeHuman(0xd8412f,0x2b3a55,0xe0b48f),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.PERSO)PERSO.initPlayer(P);
 // (ombre ronde sous les personnages : supprimée)
 // ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
 const CSH=(()=>{
@@ -1820,7 +1823,7 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
    const sx=mx*v*dt,sz=mz*v*dt;if(canStand(P.x+sx,P.z))P.x+=sx;if(canStand(P.x,P.z+sz))P.z+=sz;
    P.face=turnTo(P.face,Math.atan2(mx,mz),10*dt)}else P.spd=0;
   P.y+=(groundAt(P.x,P.z)-P.y)*Math.min(1,12*dt);
-  P.m.position.set(P.x,P.y,P.z);P.m.rotation.y=P.face;animate(P.m,dt,P.spd);
+  P.m.position.set(P.x,P.y,P.z);P.m.rotation.y=P.face;animate(P.m,dt,P.spd);if(window.PERSO)PERSO.update(P,dt);
   if(!INTERIORS.api.active)npcs.forEach(n=>updateNPC(n,dt));updateCam(dt,now);INTERIORS.api.frame(dt,now);
   }
  else{cam.position.set(0,60,120);cam.lookAt(0,0,0)}

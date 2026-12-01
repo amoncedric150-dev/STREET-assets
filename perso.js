@@ -1,0 +1,161 @@
+/* =====================================================================
+   perso.js : personnage joueur (GLB) + animations (FBX), branché sur le jeu existant.
+   - Ne remplace PAS le système de déplacement : il lit seulement P.spd (vitesse) chaque image.
+   - Si un fichier manque ou échoue, le petit bonhomme d'origine reste affiché (rien ne casse).
+   - Tout ce qui se règle est dans CFG, juste en dessous.
+   ===================================================================== */
+(function(){
+'use strict';
+
+const CFG={
+ // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
+ // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
+ modele:[
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch06_nonPBR-compressed.glb',
+  'Ch06_nonPBR-compressed.glb'],
+ anims:{
+  idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Idle.fbx','Idle.fbx'],
+  walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
+  run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
+ },
+ hauteur:1.8,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ seuilMarche:.3,       // en dessous de cette vitesse : idle
+ seuilCourse:3.6,      // à partir de cette vitesse : course
+ fondu:.22,            // durée du fondu entre deux animations (secondes)
+ vitesseMarche:1.5,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
+ vitesseCourse:5.5,    // idem pour la course
+ normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
+ debug:false
+};
+
+const log=(...a)=>CFG.debug&&console.log('[PERSO]',...a);
+const warn=(...a)=>console.warn('[PERSO]',...a);
+
+function status(txt){try{if(typeof msg!=='undefined'&&msg){msg.style.opacity=1;msg.textContent=txt;setTimeout(()=>{try{msg.style.opacity=0}catch(e){}},6000)}}catch(e){}}
+
+// ---------- chargeurs ----------
+let gltfLoader=null;
+function getGLTF(){
+ if(gltfLoader)return gltfLoader;
+ gltfLoader=new THREE.GLTFLoader();
+ try{if(THREE.DRACOLoader){const d=new THREE.DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/');gltfLoader.setDRACOLoader(d)}}catch(e){warn('Draco',e)}
+ try{if(window.MeshoptDecoder)gltfLoader.setMeshoptDecoder(window.MeshoptDecoder)}catch(e){}
+ return gltfLoader;
+}
+
+// Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
+function essayer(loader,noms,onok,onfail){
+ const bases=[(typeof R2!=='undefined'?R2:''),''];
+ const urls=[];noms.forEach(n=>{if(/^https?:/.test(n))urls.push(n);else bases.forEach(d=>urls.push(d+n))});
+ const uniq=[...new Set(urls)];
+ (function next(){
+  const u=uniq.shift();
+  if(!u)return onfail();
+  loader.load(u,o=>{log('chargé',u);onok(o,u)},undefined,()=>next())
+ })();
+}
+const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(new Error('introuvable : '+noms.join(' / ')))));
+
+// ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
+const cle=n=>String(n).replace(/^mixamorig\d*[:_]?/,'');
+function retarget(clip,bones,nom){
+ const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
+ const tracks=[];let perdus=0;
+ clip.tracks.forEach(t=>{
+  const i=t.name.indexOf('.');if(i<0)return;
+  const prop=t.name.slice(i+1);
+  if(prop!=='quaternion')return;            // on garde seulement les rotations : le personnage reste « sur place », le jeu gère le déplacement
+  const bone=parNom.get(cle(t.name.slice(0,i)));
+  if(!bone){perdus++;return}
+  const nt=t.clone();nt.name=bone.name+'.quaternion';tracks.push(nt)});
+ const c=new THREE.AnimationClip(nom,clip.duration,tracks);
+ log(nom,tracks.length,'pistes,',perdus,'ignorées');
+ return c;
+}
+
+// ---------- joueur ----------
+const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
+
+PERSO.initPlayer=function(P){
+ PERSO.P=P;
+ if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');return}
+ charger(getGLTF(),CFG.modele).then(gltf=>{
+  const root=gltf.scene;
+  const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
+
+  // mise à l'échelle : on mesure le modèle et on le ramène à CFG.hauteur
+  holder.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(root),h=box.max.y-box.min.y;
+  if(!(h>0)){throw new Error('modèle vide')}
+  const s=CFG.hauteur/h;root.scale.multiplyScalar(s);
+  holder.updateMatrixWorld(true);
+  const b2=new THREE.Box3().setFromObject(root);root.position.y-=b2.min.y; // pieds à y = 0
+  log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
+
+  const bones=[];
+  root.traverse(o=>{
+   if(o.isBone)bones.push(o);
+   if(o.isMesh){
+    o.frustumCulled=false;          // un mesh animé peut sortir de sa boîte de départ : on ne le masque jamais par erreur
+    o.castShadow=false;o.receiveShadow=false;o.userData.noCast=true; // l'ombre au sol est déjà gérée par le jeu
+    const ms=[].concat(o.material);
+    ms.forEach(m=>{
+     if(!m)return;
+     if(m.map)m.map.anisotropy=Math.min(4,m.map.anisotropy||4);
+     if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
+     if(m.envMapIntensity!==undefined)m.envMapIntensity=.6;
+     if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
+     m.needsUpdate=true})}
+  });
+  if(!bones.length)throw new Error('aucun os dans le modèle');
+
+  // animations (FBX)
+  const fbx=THREE.FBXLoader?new THREE.FBXLoader():null;
+  if(!fbx)throw new Error('FBXLoader absent');
+  const noms=Object.keys(CFG.anims);
+  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k]).then(o=>({k,clip:o.animations&&o.animations[0]})).catch(e=>{warn('animation',k,e.message);return{k,clip:null}})))
+   .then(res=>{
+    const mixer=new THREE.AnimationMixer(root);
+    let n=0;
+    res.forEach(({k,clip})=>{
+     if(!clip)return;
+     const a=mixer.clipAction(retarget(clip,bones,k));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);
+     PERSO.actions[k]=a;n++});
+    if(!n)throw new Error('aucune animation chargée');
+    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
+
+    // on ajoute le vrai personnage au joueur ; le petit bonhomme d'origine reste en place mais invisible
+    // (il sert encore de « silhouette » pour l'ombre au sol, donc on ne le supprime pas)
+    P.m.add(holder);
+    P.m.children.forEach(c=>{if(c!==holder&&c.isMesh)c.visible=false});
+
+    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
+    PERSO.cur.play();
+    PERSO.ready=true;
+    status('Personnage chargé ('+n+' animations)');
+   });
+ }).catch(e=>{warn('échec',e);status('Personnage : '+e.message+' (bonhomme d’origine conservé)')});
+};
+
+// ---------- à appeler à chaque image ----------
+PERSO.update=function(P,dt){
+ if(!PERSO.ready)return;
+ const A=PERSO.actions,v=P.spd||0;
+ let want=A.idle||PERSO.cur;
+ if(v>CFG.seuilCourse&&A.run)want=A.run;
+ else if(v>CFG.seuilMarche&&A.walk)want=A.walk;
+ else if(v>CFG.seuilMarche&&A.run)want=A.run;
+
+ if(want!==PERSO.cur){
+  want.reset().play();
+  if(PERSO.cur)PERSO.cur.crossFadeTo(want,CFG.fondu,false);
+  PERSO.cur=want}
+ // la cadence des pas suit la vitesse réelle : pas de « patinage »
+ if(want===A.walk)want.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseMarche,.7,2.2);
+ else if(want===A.run)want.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.8,1.3);
+ else want.timeScale=1;
+ PERSO.mixer.update(dt);
+};
+
+window.PERSO=PERSO;
+})();
