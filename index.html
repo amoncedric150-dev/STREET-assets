@@ -22,7 +22,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 </style></head><body>
 <div id="boot"><div id="bootT">Ville 3D · New York</div><div id="bootB"><i id="bootBar"></i></div><div id="bootM">Chargement…</div></div>
 <div id="msg">Chargement…</div>
-<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : oui</button><button id="bfx">Soleil : fixe</button><button id="bfps">Images : 30</button><button id="bi">Inspecter</button></div>
+<div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : …</button><button id="bfx">Soleil : fixe</button><button id="bfps">Images : 30</button><button id="bi">Inspecter</button></div>
 <div id="insp"><pre id="ii">Touche un objet de la ville pour voir son nom.</pre><div class="ir"><button id="ih">Masquer</button><button id="in">Même nom</button><button id="im">Même matériau</button></div><div class="ir"><button id="iu">Annuler</button><button id="il">Liste</button><button id="il2">Lampe</button><button id="iw">Fenêtre</button></div><textarea id="it" readonly></textarea></div>
 <div id="joy"><div id="knob"></div></div>
 <script>/* cache persistant (Service Worker + Cache API) : purement additif — si quelque chose échoue, le jeu se charge comme avant */
@@ -66,10 +66,19 @@ const SKY4_ENV=SKY3_ENV;
 const SKY={bg:SKY_BG_DATA,env:SKY_ENV_DATA,
  sunAz:-1.2,sunEl:25.1,   // position du soleil DANS l'image (azimut / élévation en degrés) : mesurée sur le pixel le plus lumineux
  sunI:2.1,envI:1.0,hemiI:0.25,expo:1.15,fog:0xb9c6cb};
+// ===== MODE SÛR : détecte un plantage de Safari au lancement précédent (le marqueur n'est effacé que quand la page se ferme ou passe en arrière-plan normalement) et relance en version légère : sans MSAA, sans ombres, feux en modèle léger.
+// Adresse + #modesur = forcer le mode sûr · + #normal = revenir au mode normal · + #sansmsaa / #sansombre / #feuxglb = régler un élément à la main
+const MODESUR=(()=>{let sf=false;try{const H=location.hash+location.search,st=localStorage;
+ if(/normal/i.test(H)){st.removeItem('ny_safe')}
+ else if(/modesur/i.test(H)||st.getItem('ny_safe')==='1'||st.getItem('ny_run')==='1'){sf=true;st.setItem('ny_safe','1')}
+ st.setItem('ny_run','1');
+ const clr=()=>{try{st.removeItem('ny_run')}catch(e){}};addEventListener('pagehide',clr);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')clr();else try{st.setItem('ny_run','1')}catch(e){}});
+ if(sf)document.addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.textContent='Mode sûr activé (un plantage a été détecté). Ajoute #normal à l’adresse pour le désactiver.';d.style.cssText='position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));z-index:99;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.75);color:#fff;font:12px system-ui;text-align:center;pointer-events:none;transition:opacity 1s';document.body.appendChild(d);setTimeout(()=>{d.style.opacity=0},9000)})
+}catch(e){}return sf})();
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
 const cam=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.5,4000);
-const r=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-r.setPixelRatio(Math.min(devicePixelRatio||1,1));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
+const r=new THREE.WebGLRenderer({antialias:!MODESUR&&!/sansmsaa/i.test(location.hash+location.search),powerPreference:'high-performance'});
+r.setPixelRatio(Math.min(devicePixelRatio||1,1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
 document.body.prepend(r.domElement);
 r.debug.onShaderError=(gl,p,vs,fs)=>{try{msg.style.opacity=1;msg.textContent='ERREUR SHADER : '+(gl.getProgramInfoLog(p)||'')+' '+(gl.getShaderInfoLog(vs)||'')+' '+(gl.getShaderInfoLog(fs)||'')}catch(e){}};
 const hemi=new THREE.HemisphereLight(0xcfe4ff,0x8a8f94,SKY.hemiI);scene.add(hemi);
@@ -77,7 +86,7 @@ const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=false; // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
+let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
@@ -519,7 +528,7 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[1024,55,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
+const SH_T=[IS_MOBILE?[1024,60,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
  if(sun.shadow.mapSize.x!==SH_N){sun.shadow.mapSize.set(SH_N,SH_N);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}
@@ -799,6 +808,7 @@ const setExpo=f=>{r.toneMappingExposure=clamp(r.toneMappingExposure*f,.3,3);try{
 document.getElementById('be1').onclick=()=>setExpo(.85);document.getElementById('be2').onclick=()=>setExpo(1.18);
 document.getElementById('bpz').onclick=e=>{TOD.paused=!TOD.paused;e.target.textContent=TOD.paused?'▶':'⏸'};
 document.getElementById('bnx').onclick=()=>{TOD.goal=((Math.floor(TOD.t/KD+1e-6)+1)*KD)%CYC;TOD.envKey=''};
+document.getElementById('bsh').textContent='Ombres : '+(SHADOWS?'oui':'non');
 document.getElementById('bsh').onclick=e=>{SHADOWS=!SHADOWS;e.target.textContent='Ombres : '+(SHADOWS?'oui':'non');applyShadows()};
 {const b=document.getElementById('bfx'),lab=()=>{b.textContent='Soleil : '+(SH_FIXED?'fixe':'mobile')};lab();b.onclick=()=>{SH_FIXED=!SH_FIXED;try{localStorage.setItem('ny_shfix',SH_FIXED?'1':'0')}catch(e){}SHC.dirty=true;lab()}} // fixe = ombres immobiles le jour · mobile = ombres qui suivent le soleil par petits pas
 
@@ -1512,7 +1522,7 @@ const TL_JOIN=40;         // distance (m) pour regrouper les coins d'un même ca
 const TL_MIN_CORN=2;      // un carrefour doit avoir au moins N coins pour recevoir des feux
 const TL_SPACE=7;         // distance mini (m) entre deux poteaux de feux
 const TL_MAX_VERTS=IS_MOBILE?700000:1500000;// garde-fou de sommets pour tous les feux
-const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=/feuxlite/i.test(location.hash+location.search); // feux GLB ACTIFS par défaut (garde-fou : TL_MAX_VERTS) → ajoute #feuxlite à l'adresse pour revenir au modèle léger dessiné en code si ça plante sur téléphone // ajoute #sansfeux à l'adresse pour désactiver les feux
+const TL_ON=!/sansfeux/i.test(location.hash+location.search); const TL_LITE=MODESUR||!/feuxglb/i.test(location.hash+location.search); // feux en modèle léger par défaut (le GLB faisait planter Safari) → ajoute #feuxglb à l'adresse pour tester les feux GLB // ajoute #sansfeux à l'adresse pour désactiver les feux
 const TLBULB=[];let _tlS=['',''];
 let TLGLB=[null,null],TLDIAG='non exécuté',TLERR=[],TLPTS=[],TLSRC=[],TLFB=[];
 function tlFallback(mi){ // modèle de secours dessiné en code : poteau + bras + boîtier 3 feux (visible des deux côtés)
@@ -1739,7 +1749,7 @@ INTERIORS.api.attach({THREE,topAt,cityStats,scene,cam,renderer:r,P,ground,npcGro
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)};
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
-const prBase=()=>Math.min(devicePixelRatio||1,IS_MOBILE?(FPS_CAP<=30?1.25:1):1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
+const prBase=()=>Math.min(devicePixelRatio||1,IS_MOBILE?1:1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[450,380,300,240,200,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
 function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
