@@ -85,6 +85,8 @@ const hemi=new THREE.HemisphereLight(0xcfe4ff,0x8a8f94,SKY.hemiI);scene.add(hemi
 const _a=SKY.sunAz*Math.PI/180,_e=SKY.sunEl*Math.PI/180;
 const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_e)*Math.sin(_a)).normalize(); // même repère que l'équirectangulaire three.js
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
+const sunFill=new THREE.DirectionalLight(0xfff0d8,0);sunFill.position.copy(sun.position);sunFill.target=sun.target;scene.add(sunFill); // 2e lumière SANS ombre : elle porte la part du soleil qui n'est pas ombrée → l'ombre apparaît / disparaît en fondu au lieu de claquer
+let SHS=0,_ssI=-1,_ssB=0; // SHS = intensité des ombres (0 → 1)
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
 let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
@@ -542,10 +544,12 @@ function bootHide(){if(_bootDone)return;_bootDone=true;const e=document.getEleme
 const TILEG=[];                      // {g:groupe, cast:[meshes], vis:bool, sh:bool, bld:[bâtiments], px:boîtes lointaines, lod:bool}
 let TILECULL=false,_shOn=true,_shFlush=0,LODBOX=null,LODMAT=null;
 const LOD_D=340,LOD_H=40; // LOD : au-delà de LOD_D m, les bâtiments d'une tuile sont remplacés par de simples boîtes (12 triangles chacune)
-function setLod(t,on){if(on){for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false}}
+function bldBoxes(t,all){const a=t.px.instanceMatrix.array,pb=t.pb;for(let i=0,n=t.bs.length;i<n;i++){const o=i*16;if(all){a[o]=pb[o];a[o+5]=pb[o+5];a[o+10]=pb[o+10]}else{a[o]=a[o+5]=a[o+10]=0}}t.px.instanceMatrix.needsUpdate=true}
+function bldReset(t){if(!t.bm)return;const bs=t.bs,bm=t.bm;for(let i=0;i<bs.length;i++)if(bs[i]){bs[i]=0;if(bm[i])bm[i].visible=true}t.nb=0}
+function setLod(t,on){if(on){if(t.bm){bldReset(t);bldBoxes(t,true)}for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false;if(t.bm)bldBoxes(t,false)}}
 const TC_NEAR=150,TC_SHADOW=IS_MOBILE?300:450,TC_HYST=40;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
-function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
+function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}else if(t.bm&&t.nb){bldReset(t);bldBoxes(t,false);t.px.visible=false}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
  if(!TILECULL||!TILEG.length||!MAP||!wrap)return;
  const s=wrap.scale.x,hx=box0.x*s/2*1.05+10,hz=box0.z*s/2*1.05+10,hy=box0.y*s*1.1+10;
@@ -714,10 +718,11 @@ const CSH=(()=>{
  const CAP=64,mat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
   stencilWrite:true,stencilRef:1,stencilFunc:THREE.NotEqualStencilFunc,stencilZPass:THREE.ReplaceStencilOp}); // pochoir : un pixel n'est assombri qu'une fois (pas de recouvrement bras/corps)
  const mk=(g,n)=>{const im=new THREE.InstancedMesh(g,mat,n);im.frustumCulled=false;im.count=0;im.renderOrder=3;im.userData.decal=true;im.userData.noCast=true;im.castShadow=false;im.visible=false;scene.add(im);return im};
- return{torso:mk(G.torso,CAP),head:mk(G.head,CAP),leg:mk(G.leg,CAP*2),arm:mk(G.arm,CAP*2),cap:CAP,S:new THREE.Matrix4(),M:new THREE.Matrix4()}})();
+ return{mat,torso:mk(G.torso,CAP),head:mk(G.head,CAP),leg:mk(G.leg,CAP*2),arm:mk(G.arm,CAP*2),cap:CAP,S:new THREE.Matrix4(),M:new THREE.Matrix4()}})();
 function updateCharShadows(on){
  const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
  if(!on){A.forEach(m=>m.visible=false);return}
+ CSH.mat.opacity=.32*SHS; // l'ombre des personnages suit le même fondu
  const L=SHV,ly=Math.max(L.y,.32),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
  const put=h=>{if(nh>=CSH.cap)return;h.updateMatrixWorld(true);const g=h.position.y,u=h.userData;
   S.set(1,-kx,0,kx*g, 0,0,0,g+.03, 0,-kz,1,kz*g, 0,0,0,1); // projection oblique sur le plan du sol (y = pieds du personnage)
@@ -1699,6 +1704,16 @@ function buildCaps(o,info,sz){
  run(-hz,hz,(b,a,d)=>put(b,-hx-d,a,q()));            // ouest
  run(-hz,hz,(b,a,d)=>put(b,hx+d,a,q()));             // est
  return g}
+function capTextures(root){ // une texture 2048² ou 4096² pèse 21 à 85 Mo en mémoire GPU (avec ses mip-maps) : on les réduit
+ const seen=new Set(),lim=MODESUR?[512,256]:[1024,512];let n=0,saved=0;
+ root.traverse(c=>{if(!c.isMesh)return;[].concat(c.material).forEach(m=>{if(!m)return;
+  for(const k of ['map','emissiveMap','normalMap','roughnessMap','metalnessMap','aoMap','bumpMap','alphaMap']){const t=m[k];if(!t||seen.has(t))continue;seen.add(t);
+   const im=t.image;if(!im||!im.width||!im.height)continue;
+   if(!(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap)))continue;
+   const mx=(k==='map'||k==='emissiveMap')?lim[0]:lim[1],sc=Math.min(1,mx/Math.max(im.width,im.height));
+   if(sc<1){try{const w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);t.image=cv;t.needsUpdate=true;n++;saved+=im.width*im.height-w*h}catch(e){}}
+   t.anisotropy=Math.min(t.anisotropy||1,4)}})});
+ console.log('[textures] '+n+' réduite(s) sur '+seen.size+' · ≈ '+(saved*4*1.33/1048576).toFixed(0)+' Mo de mémoire GPU économisés')}
 function start(o){
  const T_ST=performance.now();window.__tBuild=T_ST;clean(o);o.updateMatrixWorld(true);
  let bx=new THREE.Box3().setFromObject(o);const c=bx.getCenter(new THREE.Vector3());
@@ -1713,7 +1728,7 @@ function start(o){
   const AW=planAwnings(o,s0*uf);
  const NL=reskinLines(o,s0*uf); const NS=retexSidewalk(o,sz,s0*uf); const NA=retexAsphalt(o,s0*uf); // goudron : texture + sol mouillé // nouvelle texture béton sur les trottoirs (avant la création des tuiles : partagée partout)
  const NP=pruneDead(o); // objets invisibles (cachés, matériau invisible) et groupes vides laissés par les suppressions
- const NT=hideTrees(o);const info=makeSlots(o,sz);let NLP=0;try{NLP=placeLamps(o,LPOS,s0*uf)}catch(e){console.warn('Pose lampadaires',e)}let NBIN=0;try{NBIN=placeBins(o,LPOS,s0*uf)}catch(e){console.warn('Pose poubelles',e);BINDIAG='ERREUR : '+e.message}let NHYD=0;try{NHYD=placeHydrants(o,LPOS,s0*uf)}catch(e){console.warn('Pose bouches',e);HYDDIAG='ERREUR : '+e.message}let NTL=0;try{NTL=placeTrafficLights(o,LPOS,s0*uf)}catch(e){console.warn('Pose feux',e);TLDIAG='ERREUR : '+e.message}let NBOL=0;try{NBOL=placeBollards(o,LPOS,s0*uf)}catch(e){console.warn('Pose bollards',e);BOLDIAG='ERREUR : '+e.message}const NAW=buildAwnings(o,AW,s0*uf);const NM=MK_ON?buildMarkings(o,sz,s0*uf):'désactivés (#sanslignes)';MK_DIAG=NM;lighten(o);const FL=RING?findLots(o,sz):{lots:[],hide:[]};LOTS=FL.lots;
+ capTextures(o);const NT=hideTrees(o);const info=makeSlots(o,sz);let NLP=0;try{NLP=placeLamps(o,LPOS,s0*uf)}catch(e){console.warn('Pose lampadaires',e)}let NBIN=0;try{NBIN=placeBins(o,LPOS,s0*uf)}catch(e){console.warn('Pose poubelles',e);BINDIAG='ERREUR : '+e.message}let NHYD=0;try{NHYD=placeHydrants(o,LPOS,s0*uf)}catch(e){console.warn('Pose bouches',e);HYDDIAG='ERREUR : '+e.message}let NTL=0;try{NTL=placeTrafficLights(o,LPOS,s0*uf)}catch(e){console.warn('Pose feux',e);TLDIAG='ERREUR : '+e.message}let NBOL=0;try{NBOL=placeBollards(o,LPOS,s0*uf)}catch(e){console.warn('Pose bollards',e);BOLDIAG='ERREUR : '+e.message}const NAW=buildAwnings(o,AW,s0*uf);const NM=MK_ON?buildMarkings(o,sz,s0*uf):'désactivés (#sanslignes)';MK_DIAG=NM;lighten(o);const FL=RING?findLots(o,sz):{lots:[],hide:[]};LOTS=FL.lots;
  wrap=new THREE.Group();const cc=(TILES-1)/2;
  const TL=[];for(let i=-cc;i<=cc;i++)for(let j=-cc;j<=cc;j++)TL.push([i,j]);EXTRA.forEach(e=>TL.push(e));
  const mi=Math.min(...TL.map(t=>t[0])),Mi=Math.max(...TL.map(t=>t[0])),mj=Math.min(...TL.map(t=>t[1])),Mj=Math.max(...TL.map(t=>t[1]));
@@ -1725,7 +1740,7 @@ function start(o){
    if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
     if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}
     const im=new THREE.InstancedMesh(LODBOX,LODMAT,info.slots.length),M4=new THREE.Matrix4(),Sc=new THREE.Vector3(),Q=new THREE.Quaternion(),Ps=new THREE.Vector3();
-    info.slots.forEach((a,n)=>{M4.compose(Ps.set(a.cx,a.y0,a.cz),Q,Sc.set(a.w,a.h,a.d));im.setMatrixAt(n,M4)});im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.visible=false;im.castShadow=false;im.receiveShadow=false;im.name='LOD_boites';im.userData.decal=true;tg.add(im);T.px=im}catch(e){console.warn('LOD',e)}}
+    info.slots.forEach((a,n)=>{M4.compose(Ps.set(a.cx,a.y0,a.cz),Q,Sc.set(a.w,a.h,a.d));im.setMatrixAt(n,M4)});im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.visible=false;im.castShadow=false;im.receiveShadow=false;im.name='LOD_boites';im.userData.decal=true;tg.add(im);T.px=im;T.sl=info.slots;T.bm=info.slots.map(a=>par.children[a.k]);T.bs=new Uint8Array(info.slots.length);T.nb=0;T.pb=im.instanceMatrix.array.slice();bldBoxes(T,false)}catch(e){console.warn('LOD',e)}}
    TILEG.push(T)}}
  outerG=new THREE.Group();const R=cc+RING;
  for(let i=-R;i<=R;i++)for(let j=-R;j<=R;j++){if(Math.abs(i)<=cc&&Math.abs(j)<=cc)continue;
@@ -1761,11 +1776,30 @@ perfApply();
 {const b=document.getElementById('bfps'),lab=()=>{b.textContent='Images : '+FPS_CAP};lab();b.onclick=()=>{FPS_CAP=FPS_CAP===30?60:30;try{localStorage.setItem('ny_fps',FPS_CAP)}catch(e){}PR_BASE=prBase();PERF.lvl=0;PERF.ema=0;PERF.cool=0;PERF.warm=performance.now()/1000+3;perfApply();lab()}}
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
+function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
+ const tgt=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher')?1:0;
+ SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
+ const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
+ _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
+// LOD par bâtiment : au-delà de LB_D mètres, un bâtiment est remplacé par sa boîte simple (la boîte est dans une InstancedMesh : 1 appel de dessin par tuile au lieu d'un par bâtiment). #sanslod pour désactiver.
+const LB_D=/sanslod/i.test(location.hash+location.search)?1e9:(MODESUR?170:(IS_MOBILE?230:330)),LB_H=30,LB_N=IS_MOBILE?260:420;let _blT=0,_blI=0;
+function bldLodStep(){ // traite une tranche de bâtiments par image (pas de pic de calcul)
+ if(!TILECULL||!TILEG.length||!wrap||!MAP)return;
+ const s=wrap.scale.x;let n=LB_N,g=TILEG.length+1;
+ while(n>0&&g>0){const t=TILEG[_blT];
+  if(!t.bm||t.lod||!t.vis){_blT=(_blT+1)%TILEG.length;_blI=0;g--;continue}
+  const sl=t.sl,bm=t.bm,bs=t.bs,pa=t.px.instanceMatrix.array,pb=t.pb,tx=t.g.position.x,tz=t.g.position.z,kx=t.g.scale.x,kz=t.g.scale.z,end=Math.min(sl.length,_blI+n);let ch=false;
+  for(let i=_blI;i<end;i++){const b=bm[i];if(!b)continue;const a=sl[i];
+   const d=Math.hypot((tx+kx*a.cx)*s-P.x,(tz+kz*a.cz)*s-P.z)-.5*Math.max(a.w,a.d)*s;
+   if(bs[i]){if(d<LB_D-LB_H){bs[i]=0;b.visible=true;const o=i*16;pa[o]=pa[o+5]=pa[o+10]=0;t.nb--;ch=true}}
+   else if(d>LB_D&&b.visible){bs[i]=1;b.visible=false;const o=i*16;pa[o]=pb[o];pa[o+5]=pb[o+5];pa[o+10]=pb[o+10];t.nb++;ch=true}}
+  n-=end-_blI;if(ch)t.px.instanceMatrix.needsUpdate=true;t.px.visible=t.nb>0;
+  _blI=end;if(_blI>=sl.length){_blI=0;_blT=(_blT+1)%TILEG.length;g--}}}
 function shadowRefresh(want,now){
  if(!MAP)return true;
  if(!want)return _shFlush-->0;
  if(SHC.map!==MAP){SHC.map=MAP;SHC.dirty=true}
- if(SHC.dirty||Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.3||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:1.5)*DEG)||now-SHC.last>8){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
+ if(SHC.dirty||now-SHC.last>8||(now-SHC.last>.45&&(Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.2||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:.7)*DEG)))){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
  return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
@@ -1784,9 +1818,9 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
   }
  else{cam.position.set(0,60,120);cam.lookAt(0,0,0)}
  todStep(dt,now);perfStep(raw,now);
- INTERIORS.api.light(sun,hemi);
- {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher'); // pas d'ombres la nuit / à l'aube / au lever
+ INTERIORS.api.light(sun,hemi);sunSplit(dt);
+ {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&SHS>.01; // pas d'ombres la nuit / à l'aube / au lever
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
- tlTick(now);tileCull();shAdapt();r.shadowMap.needsUpdate=shadowRefresh(shWant,now);updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);
+ tlTick(now);tileCull();bldLodStep();shAdapt();r.shadowMap.needsUpdate=shadowRefresh(shWant,now);updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
 </script></body></html>
