@@ -127,7 +127,8 @@ function lumiere(m){
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
      'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb+vec3(max(0.0,.12-plL))*.8*uPLift;'+ // les habits très sombres ne sont relevés que quand il fait sombre (jamais en plein jour)
-     'totalEmissiveRadiance+=plB*(uLampCol*pll*uLampOn*(.2+.8*plH)+uPAmb*(.6+.4*plH));')
+     'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.4);'+ // lumière de lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
+     'totalEmissiveRadiance+=plB*(plC*pll*uLampOn*(.2+.8*plH)*.7+uPAmb*(.6+.4*plH));')
   }catch(e){warn('lumière',e)}};
  m.customProgramCacheKey=()=>'persoLum';
  m.needsUpdate=true}
@@ -227,6 +228,39 @@ function redresser(k){
  o.spine.quaternion.copy(_ra.multiply(_rc)).normalize();
  o.spine.updateMatrixWorld(true)}
 
+// ---------- mesure de la vitesse réelle d'une animation de marche / course (anti-patinage) ----------
+// Pendant l'appui, le pied reste immobile par rapport au sol : sa vitesse vers l'arrière = la vitesse à laquelle le personnage doit avancer.
+function mesurerVitesse(clip,root,holder,bones){
+ const fl=bones.find(b=>cle(b.name).toLowerCase()==='leftfoot'),fr=bones.find(b=>cle(b.name).toLowerCase()==='rightfoot');
+ if(!fl||!fr||!(clip.duration>0.2))return null;
+ const tmp=new THREE.AnimationMixer(root),act=tmp.clipAction(clip);act.play();
+ const N=60,dt=clip.duration/N,v=new THREE.Vector3(),Z=[[],[]],Y=[[],[]];
+ for(let i=0;i<=N;i++){
+  tmp.setTime(clip.duration*i/N);holder.updateMatrixWorld(true);
+  [fl,fr].forEach((b,j)=>{b.getWorldPosition(v);holder.worldToLocal(v);Z[j].push(v.z);Y[j].push(v.y)})}
+ tmp.stopAllAction();tmp.uncacheRoot(root);
+ const vit=[];
+ for(let j=0;j<2;j++){const ym=Math.min(...Y[j]);
+  for(let i=1;i<N;i++)if(Y[j][i]<ym+.06)vit.push(-(Z[j][i+1]-Z[j][i-1])/(2*dt))}
+ vit.sort((a,b)=>a-b);
+ const m=vit.length?vit[Math.floor(vit.length/2)]:NaN;
+ return(m>.4&&m<9)?m:null}
+
+// ---------- vitesse réelle d'une animation = déplacement de la hanche dans le fichier FBX d'origine, ramené à la taille du personnage ----------
+// (c'est la mesure la plus fiable : en course, les pieds décollent du sol, donc mesurer leur vitesse d'appui sous-estime la vitesse)
+function vitesseRacine(clip,src,hipsH){
+ if(!clip||!src||!(hipsH>0))return null;
+ const tr=clip.tracks.find(t=>/hips\.position$/i.test(t.name));
+ if(!tr||tr.times.length<2)return null;
+ const v=tr.values,n=tr.times.length,dur=tr.times[n-1]-tr.times[0];
+ if(!(dur>.2))return null;
+ const dx=v[(n-1)*3]-v[0],dz=v[(n-1)*3+2]-v[2];
+ let hb=null;src.traverse(o=>{if(o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
+ let hs=hb?hb.position.y:0;
+ if(!(hs>1)){let s=0;for(let i=1;i<v.length;i+=3)s+=v[i];hs=s/n}
+ const m=Math.hypot(dx,dz)/dur*(hipsH/hs);
+ return(m>.4&&m<12)?m:null}
+
 // ---------- joueur ----------
 const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 
@@ -278,6 +312,7 @@ PERSO.initPlayer=function(P){
    const sp=par('spine'),tp=par('neck')||par('spine2')||par('head');
    PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp,fl:par('leftfoot'),fr:par('rightfoot')}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
   let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
+  {const hb=bones.find(b=>cle(b.name).toLowerCase()==='hips');if(hb){const hv=new THREE.Vector3();hb.getWorldPosition(hv);PERSO.hipsH=hv.y}}
   const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
 
   // animations (FBX)
@@ -286,7 +321,9 @@ PERSO.initPlayer=function(P){
   const noms=Object.keys(CFG.anims);
   const mixer=new THREE.AnimationMixer(root);
   const ajouter=(k,clip,src)=>{if(!clip)return;
-   const a=mixer.clipAction(retarget(clip,bones,k,src,root,REST));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
+   const rc=retarget(clip,bones,k,src,root,REST);
+   if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
+   const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
@@ -300,7 +337,7 @@ PERSO.initPlayer=function(P){
   return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
    .catch(e=>warn('animation',k,e.message))))
-   .then(()=>{montrer();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations)')});
+   .then(()=>{montrer();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+')')});
  }).catch(e=>{warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
 };
@@ -322,7 +359,9 @@ PERSO.update=function(P,dt){
  if(PERSO.vs===undefined||v<CFG.seuilMarche)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,10*dt);
  const vs=PERSO.vs,cur=PERSO.cur;
  // petite marge (hystérésis) : plus de va-et-vient entre deux animations quand la vitesse flotte autour d'un seuil
- const sc=cur===A.run?CFG.seuilCourse-.4:CFG.seuilCourse,sm=(cur===A.walk||cur===A.run)?CFG.seuilMarche-.1:CFG.seuilMarche;
+ const VA=PERSO.vAnim||{},vW=VA.walk||CFG.vitesseMarche,vR=VA.run||CFG.vitesseCourse;
+ const seuilC=(VA.walk&&VA.run)?Math.min(3.0,Math.sqrt(vW*1.7*vR*.55)):CFG.seuilCourse; // passe en course là où marche et course patinent le moins (jamais au-delà de 3 m/s : au-dessus, la marche serait trop accélérée)
+ const sc=cur===A.run?seuilC-.4:seuilC,sm=(cur===A.walk||cur===A.run)?CFG.seuilMarche-.1:CFG.seuilMarche;
  let want=A.idle||cur;
  if(vs>sc&&A.run)want=A.run;
  else if(vs>sm&&A.walk)want=A.walk;
@@ -337,8 +376,8 @@ PERSO.update=function(P,dt){
   PERSO.cur=want}
  // la cadence des pas suit la vitesse réelle : pas de « patinage », et plus d'accélération exagérée en marche
  let ts=1;
- if(want===A.walk)ts=THREE.MathUtils.clamp(vs/CFG.vitesseMarche,.65,1.6);
- else if(want===A.run)ts=THREE.MathUtils.clamp(vs/CFG.vitesseCourse,.6,1.25);
+ if(want===A.walk)ts=THREE.MathUtils.clamp(vs/vW,.5,1.8);
+ else if(want===A.run)ts=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
  PERSO.mixer.update(dt);
  // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
@@ -352,6 +391,7 @@ PERSO.update=function(P,dt){
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
   const k=CFG.ambiance,hi=hemi.intensity*k,si=(sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0))*k*.4;
   PUNI.uPAmb.value.set(.035+hemi.color.r*hi+sun.color.r*si,.04+hemi.color.g*hi+sun.color.g*si,.055+hemi.color.b*hi+sun.color.b*si);
+  {const V=PUNI.uPAmb.value,l=(V.x+V.y+V.z)/3;V.set(l+(V.x-l)*.45,l+(V.y-l)*.45,l+(V.z-l)*.45)} // couleur du ciel/soleil atténuée (soleil couchant orange = habit marron sinon)
   const al=(PUNI.uPAmb.value.x+PUNI.uPAmb.value.y+PUNI.uPAmb.value.z)/3;PUNI.uPLift.value=THREE.MathUtils.clamp(1-al*3,0,1)}}catch(e){}
  // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
  const S=PERSO.sol;
