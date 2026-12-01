@@ -476,7 +476,7 @@ function todStep(dt,now){
   applyTOD(now);WINT.value=now%628.318;skyDome.position.copy(cam.position);if(MAP)placeSun();
   TOD.dt=dt;const any=updateLampFX(now,TOD.lamp);FX.visible=any;LAMPU.uLampOn.value=any?1:0;LAMPU.uGlowK.value=GLOWTEX?WIN.value*GLOWAMP:0;
   // la carte de lumière n'est redessinée que si un lampadaire a vraiment changé de niveau, et pas plus de ~3 fois/s
-  if(_lampDirty&&now-_lastBake>(IS_MOBILE?.5:.3)){_lastBake=now;_lampDirty=false;bakeLampMap()}
+  if(_lampDirty&&now-_lastBake>(IS_MOBILE?.9:.3)){_lastBake=now;_lampDirty=false;bakeLampMap()}
   if(now-_ck>.25){_ck=now;const h=hourOf(TOD.t)%24;document.getElementById('clk').textContent=pad2(Math.floor(h))+':'+pad2(Math.floor((h%1)*60))+' · '+TOD.label}}
 const ground=new THREE.Mesh(new THREE.PlaneGeometry(6000,6000),new THREE.MeshStandardMaterial({color:0x4a4e52,roughness:1}));
 ground.rotation.x=-Math.PI/2;scene.add(ground);
@@ -729,15 +729,16 @@ const CSH=(()=>{
  return{mat,torso:mk(G.torso,CAP),head:mk(G.head,CAP),leg:mk(G.leg,CAP*2),arm:mk(G.arm,CAP*2),cap:CAP,S:new THREE.Matrix4(),M:new THREE.Matrix4()}})();
 function updateCharShadows(on){
  const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
- if(!on){A.forEach(m=>m.visible=false);return}
+ if(!on){A.forEach(m=>m.visible=false);if(window.PERSO&&PERSO.ombre)PERSO.ombre(false);return}
  CSH.mat.opacity=(TOD.moon?.46:.32)*SHS*TOD.dip; // l'ombre des personnages suit le même fondu que la lumière (soleil→lune) ; un peu plus foncée la nuit pour rester bien visible sur un sol sombre
  const L=SHV,ly=Math.max(L.y,.32),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
+ if(window.PERSO&&PERSO.ombre)PERSO.ombre(true,P.m.position.y,kx,kz,CSH.mat.opacity); // vraie silhouette du joueur (remplace la capsule)
  const put=h=>{if(nh>=CSH.cap)return;h.updateMatrixWorld(true);const g=h.position.y,u=h.userData;
   S.set(1,-kx,0,kx*g, 0,0,0,g+.03, 0,-kz,1,kz*g, 0,0,0,1); // projection oblique sur le plan du sol (y = pieds du personnage)
   const c=h.children;CSH.torso.setMatrixAt(nh,M.multiplyMatrices(S,c[0].matrixWorld));CSH.head.setMatrixAt(nh,M.multiplyMatrices(S,c[1].matrixWorld));
   CSH.leg.setMatrixAt(nl,M.multiplyMatrices(S,u.legL.matrixWorld));CSH.leg.setMatrixAt(nl+1,M.multiplyMatrices(S,u.legR.matrixWorld));
   CSH.arm.setMatrixAt(nl,M.multiplyMatrices(S,u.armL.matrixWorld));CSH.arm.setMatrixAt(nl+1,M.multiplyMatrices(S,u.armR.matrixWorld));nh++;nl+=2};
- put(P.m);for(const n of npcs){if(n.m.visible&&Math.abs(n.x-P.x)<45&&Math.abs(n.z-P.z)<45)put(n.m)}
+ if(!(window.PERSO&&PERSO.ombreOk))put(P.m);for(const n of npcs){if(n.m.visible&&Math.abs(n.x-P.x)<45&&Math.abs(n.z-P.z)<45)put(n.m)}
  CSH.torso.count=CSH.head.count=nh;CSH.leg.count=CSH.arm.count=nl;
  A.forEach(m=>{m.visible=nh>0;m.instanceMatrix.needsUpdate=true})}
 const npcGroup=new THREE.Group();scene.add(npcGroup);let npcs=[];

@@ -20,12 +20,15 @@ const CFG={
  },
  hauteur:2.0,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
- seuilCourse:3.6,      // à partir de cette vitesse : course
+ seuilCourse:3.0,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  fondu:.22,            // durée du fondu entre deux animations (secondes)
- vitesseMarche:1.5,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
- vitesseCourse:5.5,    // idem pour la course
+ vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
+ vitesseCourse:4.8,    // idem pour la course
+ redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
+ redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
+ ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
  doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
- ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
+ ambiance:.35,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -109,7 +112,7 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
 
 // ---------- lumière : le personnage reçoit la même « carte de lumière » des lampadaires que le sol ----------
 // (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
-const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.02,.024,.035)}};
+const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.05,.055,.075)}};
 function lumiere(m){
  if(!m||m.userData.persoLum)return;m.userData.persoLum=true;m.userData.lampOn=true; // lampOn : le jeu (patchLampLight) ne remplace plus ce shader par le sien
 
@@ -122,7 +125,8 @@ function lumiere(m){
     .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
-     'totalEmissiveRadiance+=diffuseColor.rgb*(uLampCol*pll*uLampOn*0.75+uPAmb);')
+     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb+vec3(max(0.0,.22-plL))*.9;'+ // un habit noir × lumière = noir : on relève seulement les couleurs très sombres
+     'totalEmissiveRadiance+=plB*(uLampCol*pll*uLampOn*1.6+uPAmb);')
   }catch(e){warn('lumière',e)}};
  m.customProgramCacheKey=()=>'persoLum';
  m.needsUpdate=true}
@@ -163,6 +167,48 @@ function installerSol(root){
     if(m.applyBoneTransform)m.applyBoneTransform(idx[j],v);else if(m.boneTransform)m.boneTransform(idx[j],v);
     v.applyMatrix4(m.matrixWorld);if(v.y<mn)mn=v.y}});
   return mn}}}
+
+
+// ---------- ombre au sol = vraie silhouette du personnage (suit l'animation) ----------
+// Une copie « plate » de chaque pièce du corps (même squelette, donc même animation) est écrasée sur le sol dans la direction du soleil.
+const OMBRE={uSG:{value:new THREE.Vector3(0,0,0)},mat:null,meshes:[]};
+function creerOmbre(root){
+ const mat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
+  stencilWrite:true,stencilRef:1,stencilFunc:THREE.NotEqualStencilFunc,stencilZPass:THREE.ReplaceStencilOp}); // même pochoir que l'ombre des autres personnages : jamais plus sombre là où deux pièces se recouvrent
+ mat.userData.lampOn=true;
+ mat.onBeforeCompile=sh=>{
+  sh.uniforms.uSG=OMBRE.uSG;
+  sh.vertexShader=sh.vertexShader
+   .replace('#include <common>','#include <common>\nuniform vec3 uSG;')
+   .replace('#include <project_vertex>',
+    'vec4 swp=modelMatrix*vec4(transformed,1.0);float shy=swp.y-uSG.x;swp.x-=uSG.y*shy;swp.z-=uSG.z*shy;swp.y=uSG.x+.03;'+
+    'vec4 mvPosition=viewMatrix*swp;gl_Position=projectionMatrix*mvPosition;')};
+ mat.customProgramCacheKey=()=>'persoOmbre';
+ OMBRE.mat=mat;
+ const liste=[];
+ root.traverse(o=>{if(o.isSkinnedMesh&&o.skeleton&&!/lash|eye|cil|teeth|tongue|dent|langue/i.test(o.name||''))liste.push(o)});
+ liste.forEach(o=>{
+  const s=new THREE.SkinnedMesh(o.geometry,mat);
+  s.position.copy(o.position);s.quaternion.copy(o.quaternion);s.scale.copy(o.scale);
+  s.bind(o.skeleton,o.bindMatrix);
+  s.frustumCulled=false;s.renderOrder=3;s.castShadow=false;s.receiveShadow=false;s.visible=false;
+  s.userData.noCast=true;s.userData.decal=true;
+  o.parent.add(s);OMBRE.meshes.push(s)});
+ return OMBRE.meshes.length>0}
+
+// ---------- buste droit : on remet le haut du corps à la verticale (l'animation le laissait penché à la hanche) ----------
+const _rv=new THREE.Vector3(),_rw=new THREE.Vector3(),_ra=new THREE.Quaternion(),_rb=new THREE.Quaternion(),_rc=new THREE.Quaternion(),_UP=new THREE.Vector3(0,1,0);
+function redresser(k){
+ const o=PERSO.os;if(!o||!(k>0))return;
+ o.spine.getWorldPosition(_rv);o.top.getWorldPosition(_rw);_rw.sub(_rv);
+ if(_rw.lengthSq()<1e-8)return;
+ _rw.normalize();
+ _ra.setFromUnitVectors(_rw,_UP);                // rotation qui ramène l'axe du buste à la verticale
+ _rb.identity().slerp(_ra,Math.min(1,k));        // k = part de la correction appliquée
+ o.spine.getWorldQuaternion(_rc);_rc.premultiply(_rb);
+ o.spine.parent.getWorldQuaternion(_ra).invert();
+ o.spine.quaternion.copy(_ra.multiply(_rc)).normalize();
+ o.spine.updateMatrixWorld(true)}
 
 // ---------- joueur ----------
 const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
@@ -211,6 +257,10 @@ PERSO.initPlayer=function(P){
   });
   if(!bones.length)throw new Error('aucun os dans le modèle');
   holder.updateMatrixWorld(true);
+  {const par=n=>bones.find(b=>cle(b.name).toLowerCase()===n);
+   const sp=par('spine'),tp=par('neck')||par('spine2')||par('head');
+   PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
+  let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
   const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
 
   // animations (FBX)
@@ -228,6 +278,7 @@ PERSO.initPlayer=function(P){
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
+   PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
    PERSO.ready=true};
   return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
@@ -238,30 +289,50 @@ PERSO.initPlayer=function(P){
 };
 
 // ---------- à appeler à chaque image ----------
+// appelée par le jeu (updateCharShadows) : affiche / cache la vraie ombre et lui donne la direction du soleil
+PERSO.ombre=function(on,g,kx,kz,op){
+ if(!PERSO.ombreOk)return;
+ on=!!on&&PERSO.ready;
+ OMBRE.meshes.forEach(m=>m.visible=on);
+ if(on){OMBRE.uSG.value.set(g,kx,kz);OMBRE.mat.opacity=op}};
+
 PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0;
- let want=A.idle||PERSO.cur;
- if(v>CFG.seuilCourse&&A.run)want=A.run;
- else if(v>CFG.seuilMarche&&A.walk)want=A.walk;
- else if(v>CFG.seuilMarche&&A.run)want=A.run;
+ // vitesse lissée : le passage marche → course ne fait plus de saut brutal (c'était la cause du côté « pas fluide »)
+ if(PERSO.vs===undefined)PERSO.vs=v;
+ PERSO.vs+=(v-PERSO.vs)*Math.min(1,10*dt);
+ const vs=PERSO.vs,cur=PERSO.cur;
+ // petite marge (hystérésis) : plus de va-et-vient entre deux animations quand la vitesse flotte autour d'un seuil
+ const sc=cur===A.run?CFG.seuilCourse-.4:CFG.seuilCourse,sm=(cur===A.walk||cur===A.run)?CFG.seuilMarche-.1:CFG.seuilMarche;
+ let want=A.idle||cur;
+ if(vs>sc&&A.run)want=A.run;
+ else if(vs>sm&&A.walk)want=A.walk;
+ else if(vs>sm&&A.run)want=A.run;
 
- if(want!==PERSO.cur){
+ if(want!==cur){
+  // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) pour que le fondu reste fluide
+  const ph=(cur&&cur!==A.idle&&want!==A.idle)?cur.time/cur.getClip().duration:null;
   want.reset().play();
-  if(PERSO.cur)PERSO.cur.crossFadeTo(want,CFG.fondu,false);
+  if(ph!==null)want.time=ph*want.getClip().duration;
+  if(cur)cur.crossFadeTo(want,CFG.fondu,false);
   PERSO.cur=want}
- // la cadence des pas suit la vitesse réelle : pas de « patinage »
+ // la cadence des pas suit la vitesse réelle : pas de « patinage », et plus d'accélération exagérée en marche
  let ts=1;
- if(want===A.walk)ts=THREE.MathUtils.clamp(v/CFG.vitesseMarche,.7,2.2);
- else if(want===A.run)ts=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.8,1.3);
+ if(want===A.walk)ts=THREE.MathUtils.clamp(vs/CFG.vitesseMarche,.65,1.5);
+ else if(want===A.run)ts=THREE.MathUtils.clamp(vs/CFG.vitesseCourse,.8,1.25);
  want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
  PERSO.mixer.update(dt);
+ // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
+ try{P.m.updateMatrixWorld(true);
+  const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0;
+  redresser(CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw)}catch(e){}
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
   const k=CFG.ambiance,hi=hemi.intensity*k,si=(sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0))*k*.4;
-  PUNI.uPAmb.value.set(.02+hemi.color.r*hi+sun.color.r*si,.024+hemi.color.g*hi+sun.color.g*si,.035+hemi.color.b*hi+sun.color.b*si)}}catch(e){}
+  PUNI.uPAmb.value.set(.05+hemi.color.r*hi+sun.color.r*si,.055+hemi.color.g*hi+sun.color.g*si,.075+hemi.color.b*hi+sun.color.b*si)}}catch(e){}
  // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
