@@ -24,6 +24,7 @@ const CFG={
  fondu:.22,            // durée du fondu entre deux animations (secondes)
  vitesseMarche:1.5,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:5.5,    // idem pour la course
+ doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -75,6 +76,7 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot){
   const prop=t.name.slice(i+1);
   if(prop!=='quaternion')return;            // on garde seulement les rotations : le personnage reste « sur place », le jeu gère le déplacement
   const k=cle(t.name.slice(0,i)),bone=parNom.get(k);
+  if(CFG.doigtsRepos&&/(thumb|index|middle|ring|pinky)\d/i.test(k))return;
   if(!bone){perdus++;return}
   const nt=t.clone();nt.name=bone.name+'.quaternion';
   const sb=srcPar.get(k);
@@ -114,18 +116,27 @@ function lumiere(m){
  m.customProgramCacheKey=()=>'persoLum';
  m.needsUpdate=true}
 
-// ---------- pieds au sol : on mesure les os des pieds et on recale le modèle chaque image ----------
-function installerSol(root,h,s){
- const pieds=[];root.traverse(o=>{if(o.isBone&&/(foot|toe)/i.test(o.name))pieds.push(o)});
- if(!pieds.length)return null;
+// ---------- pieds au sol : on suit les VRAIS sommets de la peau des pieds (pas seulement les os) ----------
+function installerSol(root){
  root.updateMatrixWorld(true);
- const v=new THREE.Vector3(),y0=root.position.y;
- const basse=()=>{let m=1e9;pieds.forEach(b=>{b.getWorldPosition(v);if(v.y<m)m=v.y});return m};
- return{
-  // hauteur au repos entre le point d'os le plus bas et la semelle (mesurée une fois, pose de départ)
-  off:(()=>{const b=new THREE.Box3().setFromObject(root);return basse()-b.min.y})(),
-  y0,basse,root};
-}
+ const pieds=new Set();root.traverse(o=>{if(o.isBone&&/(foot|toe)/i.test(o.name))pieds.add(o)});
+ const lots=[];
+ root.traverse(o=>{
+  if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.skinIndex||!o.skeleton)return;
+  const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bs=o.skeleton.bones,idx=[];
+  for(let i=0;i<si.count;i+=2){let best=0,bw=-1;
+   for(let k=0;k<4;k++){const w=sw.getComponent(i,k);if(w>bw){bw=w;best=si.getComponent(i,k)}}
+   if(bw>.5&&pieds.has(bs[best]))idx.push(i)}
+  if(idx.length)lots.push({m:o,idx})});
+ if(!lots.length)return null;
+ const v=new THREE.Vector3();
+ return{bas(){ // hauteur monde du point le plus bas des pieds, pose actuelle
+  let mn=1e9;
+  lots.forEach(({m,idx})=>{const pos=m.geometry.attributes.position;
+   for(let j=0;j<idx.length;j++){v.fromBufferAttribute(pos,idx[j]);
+    if(m.applyBoneTransform)m.applyBoneTransform(idx[j],v);else if(m.boneTransform)m.boneTransform(idx[j],v);
+    v.applyMatrix4(m.matrixWorld);if(v.y<mn)mn=v.y}});
+  return mn}}}
 
 // ---------- joueur ----------
 const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
@@ -183,7 +194,7 @@ PERSO.initPlayer=function(P){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-   PERSO.sol=installerSol(root,h,s);
+   PERSO.sol=installerSol(root);
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
@@ -217,11 +228,11 @@ PERSO.update=function(P,dt){
  want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
  PERSO.mixer.update(dt);
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
- // recalage vertical : le pied le plus bas touche toujours le sol (lissé pour ne pas trembler)
+ // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
  const S=PERSO.sol;
- if(S){PERSO.model.updateMatrixWorld(true);
-  const ecart=THREE.MathUtils.clamp(S.basse()-P.m.position.y-S.off,-.12,.12);
-  PERSO.model.position.y-=ecart*Math.min(1,3*dt)} // correction douce : le balancement naturel de la marche est conservé
+ if(S){P.m.updateMatrixWorld(true);
+  const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-.015,-.3,.3);
+  PERSO.model.position.y-=ecart*(1-Math.exp(-18*dt))}
 };
 
 window.PERSO=PERSO;
