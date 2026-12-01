@@ -80,7 +80,7 @@ const MODESUR=(()=>{let sf=false;try{const H=location.hash+location.search,st=lo
 }catch(e){}return sf})();
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
 const cam=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.5,4000);
-const r=new THREE.WebGLRenderer({antialias:!MODESUR&&!/sansmsaa/i.test(location.hash+location.search),powerPreference:'high-performance'});
+const r=new THREE.WebGLRenderer({antialias:!/sansmsaa/i.test(location.hash+location.search),powerPreference:'high-performance'});
 r.setPixelRatio(Math.min(devicePixelRatio||1,1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
 document.body.prepend(r.domElement);
 r.debug.onShaderError=(gl,p,vs,fs)=>{try{msg.style.opacity=1;msg.textContent='ERREUR SHADER : '+(gl.getProgramInfoLog(p)||'')+' '+(gl.getShaderInfoLog(vs)||'')+' '+(gl.getShaderInfoLog(fs)||'')}catch(e){}};
@@ -1660,7 +1660,7 @@ function buildMarkings0(o,sz,s){
  let sy=0,cn=0;const lift=.06/s;
  for(let k=0;k<n;k++){if(G.R[k]&&G.S[k]&&G.YS[k]>G.Y[k]+lift)G.R[k]=0;if(G.R[k]){sy+=G.Y[k];cn++}} // trottoir plus haut que le goudron = pas une route
  G.pct=Math.round(100*cn/n);if(cn<500)return 'goudron introuvable ('+cn+' cases)';G.baseY=sy/cn;
- const P=MK_plan(G),hf=(x,z)=>MK_hAt(G,G.R,G.Y,x,z,G.baseY),yo=MK.yOff/s,aniso=Math.min(IS_MOBILE?2:8,r.capabilities.getMaxAnisotropy());
+ const P=MK_plan(G),hf=(x,z)=>MK_hAt(G,G.R,G.Y,x,z,G.baseY),yo=MK.yOff/s,aniso=Math.min(8,r.capabilities.getMaxAnisotropy());
  const tl=new THREE.TextureLoader(),lineTex=src=>{const t=tl.load(src);t.encoding=THREE.sRGBEncoding;t.wrapS=THREE.ClampToEdgeWrapping;t.wrapT=THREE.MirroredRepeatWrapping;t.anisotropy=aniso;return t};
  const mat=(map,name)=>new THREE.MeshStandardMaterial({map,transparent:true,alphaTest:.03,roughness:.7,metalness:0,envMapIntensity:1.1,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,name});
  const grp=new THREE.Group();grp.name='Marquages';let tri=0;

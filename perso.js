@@ -58,19 +58,73 @@ const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(
 
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const cle=n=>String(n).replace(/^mixamorig\d*[:_]?/,'');
-function retarget(clip,bones,nom){
+function retarget(clip,bones,nom,srcRoot,tgtRoot){
+ // Formule : q_cible = Pcible⁻¹ · Psource · q_source · Wsource⁻¹ · Wcible
+ // (P = rotation monde du parent au repos, W = rotation monde de l'os au repos).
+ // Si les deux squelettes ont la même pose de repos, le résultat est identique à q_source (rien ne change).
+ // Sinon (os orientés différemment) on évite le personnage « plié en deux ».
  const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
+ const srcPar=new Map();
+ if(srcRoot){srcRoot.updateMatrixWorld(true);srcRoot.traverse(o=>{if(o.isBone)srcPar.set(cle(o.name),o)})}
+ if(tgtRoot)tgtRoot.updateMatrixWorld(true);
+ const qa=new THREE.Quaternion(),qb=new THREE.Quaternion(),qc=new THREE.Quaternion(),qd=new THREE.Quaternion();
+ const worldQ=(o,out)=>o?o.getWorldQuaternion(out):out.identity();
  const tracks=[];let perdus=0;
  clip.tracks.forEach(t=>{
   const i=t.name.indexOf('.');if(i<0)return;
   const prop=t.name.slice(i+1);
   if(prop!=='quaternion')return;            // on garde seulement les rotations : le personnage reste « sur place », le jeu gère le déplacement
-  const bone=parNom.get(cle(t.name.slice(0,i)));
+  const k=cle(t.name.slice(0,i)),bone=parNom.get(k);
   if(!bone){perdus++;return}
-  const nt=t.clone();nt.name=bone.name+'.quaternion';tracks.push(nt)});
+  const nt=t.clone();nt.name=bone.name+'.quaternion';
+  const sb=srcPar.get(k);
+  if(sb){
+   const Ps=worldQ(sb.parent,new THREE.Quaternion()),Ws=worldQ(sb,new THREE.Quaternion());
+   const Pt=worldQ(bone.parent,new THREE.Quaternion()),Wt=worldQ(bone,new THREE.Quaternion());
+   const left=Pt.clone().invert().multiply(Ps),right=Ws.clone().invert().multiply(Wt);
+   const v=nt.values;
+   for(let j=0;j<v.length;j+=4){
+    qa.set(v[j],v[j+1],v[j+2],v[j+3]);
+    qb.copy(left).multiply(qa).multiply(right).normalize();
+    v[j]=qb.x;v[j+1]=qb.y;v[j+2]=qb.z;v[j+3]=qb.w}
+  }
+  tracks.push(nt)});
  const c=new THREE.AnimationClip(nom,clip.duration,tracks);
  log(nom,tracks.length,'pistes,',perdus,'ignorées');
  return c;
+}
+
+
+// ---------- lumière : le personnage reçoit la même « carte de lumière » des lampadaires que le sol ----------
+// (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
+const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.02,.024,.035)}};
+function lumiere(m){
+ if(!m||m.userData.persoLum)return;m.userData.persoLum=true;
+ m.onBeforeCompile=sh=>{
+  try{
+   Object.assign(sh.uniforms,PUNI);
+   ['uLampMap','uLampP','uLampCol','uLampOn'].forEach(k=>{if(typeof LAMPU!=='undefined'&&LAMPU[k])sh.uniforms[k]=LAMPU[k]});
+   sh.fragmentShader=sh.fragmentShader
+    .replace('#include <common>','#include <common>\nuniform sampler2D uLampMap;uniform vec4 uLampP;uniform vec3 uLampCol;uniform float uLampOn;uniform vec3 uPPos;uniform vec3 uPAmb;')
+    .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+
+     'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
+     'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
+     'totalEmissiveRadiance+=diffuseColor.rgb*(uLampCol*pll*uLampOn*0.75+uPAmb);')
+  }catch(e){warn('lumière',e)}};
+ m.customProgramCacheKey=()=>'persoLum';
+ m.needsUpdate=true}
+
+// ---------- pieds au sol : on mesure les os des pieds et on recale le modèle chaque image ----------
+function installerSol(root,h,s){
+ const pieds=[];root.traverse(o=>{if(o.isBone&&/(foot|toe)/i.test(o.name))pieds.push(o)});
+ if(!pieds.length)return null;
+ root.updateMatrixWorld(true);
+ const v=new THREE.Vector3(),y0=root.position.y;
+ const basse=()=>{let m=1e9;pieds.forEach(b=>{b.getWorldPosition(v);if(v.y<m)m=v.y});return m};
+ return{
+  // hauteur au repos entre le point d'os le plus bas et la semelle (mesurée une fois, pose de départ)
+  off:(()=>{const b=new THREE.Box3().setFromObject(root);return basse()-b.min.y})(),
+  y0,basse,root};
 }
 
 // ---------- joueur ----------
@@ -107,7 +161,10 @@ PERSO.initPlayer=function(P){
      if(!m)return;
      if(m.map)m.map.anisotropy=Math.min(4,m.map.anisotropy||4);
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
-     if(m.envMapIntensity!==undefined)m.envMapIntensity=.6;
+     if(m.envMapIntensity!==undefined)m.envMapIntensity=.9;
+     if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
+     if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
+     lumiere(m);
      if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
      m.needsUpdate=true})}
   });
@@ -117,16 +174,17 @@ PERSO.initPlayer=function(P){
   const fbx=THREE.FBXLoader?new THREE.FBXLoader():null;
   if(!fbx)throw new Error('FBXLoader absent');
   const noms=Object.keys(CFG.anims);
-  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k]).then(o=>({k,clip:o.animations&&o.animations[0]})).catch(e=>{warn('animation',k,e.message);return{k,clip:null}})))
+  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k]).then(o=>({k,clip:o.animations&&o.animations[0],src:o})).catch(e=>{warn('animation',k,e.message);return{k,clip:null}})))
    .then(res=>{
     const mixer=new THREE.AnimationMixer(root);
     let n=0;
-    res.forEach(({k,clip})=>{
+    res.forEach(({k,clip,src})=>{
      if(!clip)return;
-     const a=mixer.clipAction(retarget(clip,bones,k));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);
+     const a=mixer.clipAction(retarget(clip,bones,k,src,root));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);
      PERSO.actions[k]=a;n++});
     if(!n)throw new Error('aucune animation chargée');
     PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
+    PERSO.sol=installerSol(root,h,s);
 
     // on ajoute le vrai personnage au joueur ; le petit bonhomme d'origine reste en place mais invisible
     // (il sert encore de « silhouette » pour l'ombre au sol, donc on ne le supprime pas)
@@ -159,6 +217,12 @@ PERSO.update=function(P,dt){
  else if(want===A.run)want.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.8,1.3);
  else want.timeScale=1;
  PERSO.mixer.update(dt);
+ try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
+ // recalage vertical : le pied le plus bas touche toujours le sol (lissé pour ne pas trembler)
+ const S=PERSO.sol;
+ if(S){PERSO.model.updateMatrixWorld(true);
+  const cible=PERSO.model.position.y-(S.basse()-P.m.position.y-S.off);
+  PERSO.model.position.y+=(cible-PERSO.model.position.y)*Math.min(1,10*dt)}
 };
 
 window.PERSO=PERSO;
