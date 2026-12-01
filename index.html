@@ -116,7 +116,8 @@ const azMoon=h=>-81.2+180*(Math.min(30.08,Math.max(19.42,h))-19.42)/10.66;   // 
 const elMoon=h=>49*Math.cos(Math.PI*(Math.min(30.08,Math.max(19.42,h))-24.75)/10.66);
 const cr=(a,b,c,d,x)=>.5*(2*b+(c-a)*x+(2*a-5*b+4*c-d)*x*x+(3*b-a-3*c+d)*x*x*x); // Catmull-Rom : la vitesse reste continue d'une phase à l'autre (plus de « stop-and-go »)
 const c01=x=>x<0?0:x>1?1:x;
-const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016};
+const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016,moon:0,dip:1}; // moon = 1 quand la lumière principale est la lune · dip = 1 → 0 → 1 pendant le fondu soleil↔lune (les ombres s'effacent puis reviennent)
+const NIGHT_SH_I=.22; // intensité MINIMALE de la lune (celle qui porte les ombres la nuit) : plus haut = ombres de nuit plus marquées (mais nuit plus claire)
 const IS_MOBILE=true; // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
 if(IS_MOBILE){scene.fog.near=250;scene.fog.far=1000;cam.far=1200;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
 const ENV_GAP=IS_MOBILE?2.5:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
@@ -163,7 +164,7 @@ function applyTOD(now){
   SUNDIR.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az));
   // le soleil perd de sa force en approchant de l'horizon (atmosphère) → coucher doux au lieu d'un soleil « plein pot »
   const hz=moon?1:.3+.7*smt(7*DEG,24*DEG,el);
-  col('sc',sun.color);sun.intensity=Math.max(0,L('si'))*dip*hz;
+  col('sc',sun.color);sun.intensity=Math.max(0,moon?Math.max(L('si'),NIGHT_SH_I):L('si'))*dip*hz;TOD.moon=moon?1:0;TOD.dip=dip;
   // biais d'ombre adapté à l'angle : plus le soleil est bas, plus la profondeur varie vite d'un texel à l'autre (sinon : acné + scintillement)
   sun.shadow.bias=-Math.min(.0018,.0002+.7*(180/2048)/Math.tan(el)/699);sun.shadow.normalBias=.3+.7*Math.max(0,1-el/(30*DEG));
   col('hs',hemi.color);col('hg',hemi.groundColor);hemi.intensity=Math.max(0,L('hi'));
@@ -447,13 +448,18 @@ function updateLampFX(now,Lv){
   return any}
 // ombre du soleil / de la lune : la caméra d'ombre suit le joueur, calée sur la grille de texels DANS L'ESPACE DE LA LUMIÈRE (pas de scintillement pendant que le soleil tourne)
 let SH_FIXED=(()=>{try{return localStorage.getItem('ny_shfix')!=='0'}catch(e){return true}})();
-const SHV=new THREE.Vector3(0,1,0),SHFIX=new THREE.Vector3();let SHW=0,_shT=0,_shFixOK=false;
+const SHV=new THREE.Vector3(0,1,0),SHFIX=new THREE.Vector3(),SHMOON=new THREE.Vector3();let SHW=0,_shT=0,_shFixOK=false;
 // direction de la lumière du soleil utilisée pour l'ombre ET l'éclairage : FIXE pendant « Jour » (aucun saut), puis fondu doux (~5 s) vers le vrai soleil au coucher
 function shDirStep(){const now=performance.now()/1000,dt=Math.min(.1,Math.max(0,now-_shT));_shT=now;
- if(!_shFixOK){const az=azSun(12)*DEG,el=50*DEG;SHFIX.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az));_shFixOK=true} // midi, soleil haut (50°)
+ if(!_shFixOK){const az=azSun(12)*DEG,el=50*DEG;SHFIX.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az));
+  const am=azMoon(24)*DEG,em=elMoon(24)*DEG;SHMOON.set(Math.cos(em)*Math.cos(am),Math.sin(em),Math.cos(em)*Math.sin(am)); // minuit : lune haute (~48°), même hauteur que le soleil de midi → ombres de nuit du même style que celles du jour
+  _shFixOK=true} // midi, soleil haut (50°)
  const want=SH_FIXED&&SHADOWS&&TOD.label==='Jour'?1:0; // « Coucher » : on revient à l'angle réel du soleil
  SHW+=(want-SHW)*Math.min(1,dt*.6);if(Math.abs(want-SHW)<.002)SHW=want;
- if(SHW<=0)SHV.copy(SUNDIR);else SHV.copy(SUNDIR).lerp(SHFIX,SHW).normalize()}
+ if(TOD.moon){SHW=0;SHV.copy(SH_FIXED?SHMOON:SUNDIR)} // NUIT : la lune reste FIXE (comme le soleil de jour) ; le changement de direction se fait au moment où la lumière est éteinte (milieu du fondu) → aucun saut visible
+ else if(SHW<=0)SHV.copy(SUNDIR);else SHV.copy(SUNDIR).lerp(SHFIX,SHW).normalize();
+ // biais d'ombre calé sur la direction RÉELLEMENT utilisée pour l'ombre (et plus sur la lune qui se déplace dans le ciel)
+ {const e=Math.asin(Math.min(1,Math.max(.12,SHV.y)));sun.shadow.bias=-Math.min(.0018,.0002+.7*(180/2048)/Math.tan(e)/699);sun.shadow.normalBias=.3+.7*Math.max(0,1-e/(30*DEG))}}
 function placeSun(){
   shDirStep();
   if(SH_K>1&&(_shF+1)%SH_K!==0)return; // ombre recalculée 1 image sur SH_K (mobile) : la caméra d'ombre ne bouge qu'aux images où la carte est refaite
@@ -530,7 +536,8 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[1024,60,1]:[2048,80,1]]; // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
+const SH_T=[IS_MOBILE?[2048,110,1]:[2048,110,1]]; // [carte, rayon en m, 1] : 110 m autour du joueur (avant : 60 m) avec le même niveau de détail → les ombres existent déjà bien plus loin devant lui, elles n'apparaissent plus « en avançant »
+ // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
  if(sun.shadow.mapSize.x!==SH_N){sun.shadow.mapSize.set(SH_N,SH_N);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}
@@ -722,7 +729,7 @@ const CSH=(()=>{
 function updateCharShadows(on){
  const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
  if(!on){A.forEach(m=>m.visible=false);return}
- CSH.mat.opacity=.32*SHS; // l'ombre des personnages suit le même fondu
+ CSH.mat.opacity=(TOD.moon?.46:.32)*SHS*TOD.dip; // l'ombre des personnages suit le même fondu que la lumière (soleil→lune) ; un peu plus foncée la nuit pour rester bien visible sur un sol sombre
  const L=SHV,ly=Math.max(L.y,.32),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
  const put=h=>{if(nh>=CSH.cap)return;h.updateMatrixWorld(true);const g=h.position.y,u=h.userData;
   S.set(1,-kx,0,kx*g, 0,0,0,g+.03, 0,-kz,1,kz*g, 0,0,0,1); // projection oblique sur le plan du sol (y = pieds du personnage)
@@ -1777,7 +1784,7 @@ perfApply();
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
 function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
- const tgt=SHADOWS&&(TOD.label==='Jour'||TOD.label==='Coucher')?1:0;
+ const tgt=SHADOWS?1:0; // ombres actives jour ET nuit : le fondu soleil↔lune est porté par l'intensité de la lumière (TOD.dip)
  SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
  const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
  _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
@@ -1819,7 +1826,7 @@ _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-in
  else{cam.position.set(0,60,120);cam.lookAt(0,0,0)}
  todStep(dt,now);perfStep(raw,now);
  INTERIORS.api.light(sun,hemi);sunSplit(dt);
- {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&SHS>.01; // pas d'ombres la nuit / à l'aube / au lever
+ {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl}}const shWant=SHADOWS&&SHS>.01; // ombres jour et nuit
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
  tlTick(now);tileCull();bldLodStep();shAdapt();r.shadowMap.needsUpdate=shadowRefresh(shWant,now);updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;try{r.render(scene,cam)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
