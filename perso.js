@@ -18,7 +18,7 @@ const CFG={
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- hauteur:1.8,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ hauteur:2.0,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:3.6,      // à partir de cette vitesse : course
  fondu:.22,            // durée du fondu entre deux animations (secondes)
@@ -136,8 +136,10 @@ function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){
 
 PERSO.initPlayer=function(P){
  PERSO.P=P;
+ // le petit bonhomme d'origine est caché tout de suite : seul le GLB doit apparaître (rien n'est visible le temps du chargement)
+ P.m.traverse(o=>{if(o!==P.m&&(o.isMesh||o.isSprite||o.isLine))o.visible=false});
  if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');return}
- villePrete().then(()=>charger(getGLTF(),CFG.modele)).then(gltf=>{
+ charger(getGLTF(),CFG.modele).then(gltf=>{
   const root=gltf.scene;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
@@ -174,34 +176,30 @@ PERSO.initPlayer=function(P){
   const fbx=THREE.FBXLoader?new THREE.FBXLoader():null;
   if(!fbx)throw new Error('FBXLoader absent');
   const noms=Object.keys(CFG.anims);
-  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k]).then(o=>({k,clip:o.animations&&o.animations[0],src:o})).catch(e=>{warn('animation',k,e.message);return{k,clip:null}})))
-   .then(res=>{
-    const mixer=new THREE.AnimationMixer(root);
-    let n=0;
-    res.forEach(({k,clip,src})=>{
-     if(!clip)return;
-     const a=mixer.clipAction(retarget(clip,bones,k,src,root));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);
-     PERSO.actions[k]=a;n++});
-    if(!n)throw new Error('aucune animation chargée');
-    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-    PERSO.sol=installerSol(root,h,s);
-
-    // on ajoute le vrai personnage au joueur ; le petit bonhomme d'origine reste en place mais invisible
-    // (il sert encore de « silhouette » pour l'ombre au sol, donc on ne le supprime pas)
-    P.m.add(holder);
-    P.m.children.forEach(c=>{if(c!==holder&&c.isMesh)c.visible=false});
-
-    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
-    PERSO.cur.play();
-    PERSO.ready=true;
-    status('Personnage chargé ('+n+' animations)');
-   });
- }).catch(e=>{warn('échec',e);status('Personnage : '+e.message+' (bonhomme d’origine conservé)')});
+  const mixer=new THREE.AnimationMixer(root);
+  const ajouter=(k,clip,src)=>{if(!clip)return;
+   const a=mixer.clipAction(retarget(clip,bones,k,src,root));a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
+  // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
+  const montrer=()=>{
+   if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
+   PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
+   PERSO.sol=installerSol(root,h,s);
+   P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
+   PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
+   PERSO.cur.play();
+   PERSO.ready=true};
+  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
+   .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
+   .catch(e=>warn('animation',k,e.message))))
+   .then(()=>{montrer();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations)')});
+ }).catch(e=>{warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
+ status('Personnage : '+e.message+' (bonhomme d’origine conservé)')});
 };
 
 // ---------- à appeler à chaque image ----------
 PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
+ dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0;
  let want=A.idle||PERSO.cur;
  if(v>CFG.seuilCourse&&A.run)want=A.run;
@@ -213,16 +211,17 @@ PERSO.update=function(P,dt){
   if(PERSO.cur)PERSO.cur.crossFadeTo(want,CFG.fondu,false);
   PERSO.cur=want}
  // la cadence des pas suit la vitesse réelle : pas de « patinage »
- if(want===A.walk)want.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseMarche,.7,2.2);
- else if(want===A.run)want.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.8,1.3);
- else want.timeScale=1;
+ let ts=1;
+ if(want===A.walk)ts=THREE.MathUtils.clamp(v/CFG.vitesseMarche,.7,2.2);
+ else if(want===A.run)ts=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.8,1.3);
+ want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
  PERSO.mixer.update(dt);
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // recalage vertical : le pied le plus bas touche toujours le sol (lissé pour ne pas trembler)
  const S=PERSO.sol;
  if(S){PERSO.model.updateMatrixWorld(true);
-  const cible=PERSO.model.position.y-(S.basse()-P.m.position.y-S.off);
-  PERSO.model.position.y+=(cible-PERSO.model.position.y)*Math.min(1,10*dt)}
+  const ecart=THREE.MathUtils.clamp(S.basse()-P.m.position.y-S.off,-.12,.12);
+  PERSO.model.position.y-=ecart*Math.min(1,3*dt)} // correction douce : le balancement naturel de la marche est conservé
 };
 
 window.PERSO=PERSO;
