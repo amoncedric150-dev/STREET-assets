@@ -47,7 +47,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="runtime.js"></script>
-<script src="perso.js?v=17"></script>
+<script src="perso.js?v=18"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -119,7 +119,7 @@ const cr=(a,b,c,d,x)=>.5*(2*b+(c-a)*x+(2*a-5*b+4*c-d)*x*x+(3*b-a-3*c+d)*x*x*x); 
 const c01=x=>x<0?0:x>1?1:x;
 const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016,moon:0,dip:1}; // moon = 1 quand la lumière principale est la lune · dip = 1 → 0 → 1 pendant le fondu soleil↔lune (les ombres s'effacent puis reviennent)
 const NIGHT_SH_I=.22; // intensité MINIMALE de la lune (celle qui porte les ombres la nuit) : plus haut = ombres de nuit plus marquées (mais nuit plus claire)
-const IS_MOBILE=true; // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
+const IS_MOBILE=true;const NUIT_LITE=!/nuitnormale/i.test(location.hash+location.search);let NIGHT_K=1; /* NUIT_LITE : nuit allégée (fluidité) : ajoute #nuitnormale a l'adresse pour revenir au rendu d'origine */ // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
 if(IS_MOBILE){scene.fog.near=250;scene.fog.far=1000;cam.far=1200;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
 const ENV_GAP=IS_MOBILE?2.5:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
 const WIN={value:0};
@@ -172,9 +172,9 @@ function applyTOD(now){
   col('fog',scene.fog.color);scene.background.copy(scene.fog.color);
   let lv=c01(L('lamp')),wv=c01(L('win'));if(h>=12&&h<21){const f=smt(17.5,19.75,h),g=smt(19.75,21,h);lv=h<17.5?0:(.06+.89*f)-.10*g;wv=h<17.5?0:(.02+.83*f)-.05*g} // heure du JEU : rien avant 17 h 30, puis tout s'allume (≈ 95 % à 19 h 45), raccord doux avec le crépuscule à 21 h
   TOD.lamp=lv;WIN.value=wv;TOD.label=(s<.5?A:B).n;
-  if(SKYREADY){const envI=Math.max(0,L('env')),key=sA+'|'+sB+'|'+Math.round(fs*40)+'|'+Math.round(oA*72)+'|'+Math.round(oB*72)+'|'+Math.round(envI*40);
+  if(SKYREADY){const envI=Math.max(0,L('env')),key=sA+'|'+sB+'|'+Math.round(fs*40)+'|'+Math.round(oA*(NUIT_LITE&&moon?24:72))+'|'+Math.round(oB*(NUIT_LITE&&moon?24:72))+'|'+Math.round(envI*40);
    // clé grossière (pas de 5° de rotation, 2,5 % de fondu) + délai minimal doublé si le jeu rame → plus de PMREM en continu
-   const gap=ENV_GAP*(TOD.dt>.034?2:1);
+   const gap=ENV_GAP*(TOD.dt>.034?2:1)*(NUIT_LITE&&moon?2:1);
    if(key!==TOD.envKey&&(now-TOD.lastEnv>gap||!ENVRT)){TOD.envKey=key;TOD.lastEnv=now;redrawEnv(A,B,fs,envI,oA,oB)}}}
 
 // ===== Fenêtres allumées la nuit =====
@@ -474,7 +474,7 @@ function todStep(dt,now){
   if(TOD.goal!=null){const d=(TOD.goal-TOD.t+CYC)%CYC,st=dt*12;if(st>=d){TOD.t=TOD.goal;TOD.goal=null}else TOD.t=(TOD.t+st)%CYC}
   else if(!TOD.paused)TOD.t=(TOD.t+dt)%CYC;
   applyTOD(now);WINT.value=now%628.318;skyDome.position.copy(cam.position);if(MAP)placeSun();
-  TOD.dt=dt;const any=updateLampFX(now,TOD.lamp);FX.visible=any;LAMPU.uLampOn.value=any?1:0;LAMPU.uGlowK.value=GLOWTEX?WIN.value*GLOWAMP:0;
+  TOD.dt=dt;const any=updateLampFX(now,TOD.lamp);FX.visible=any;LAMPU.uLampOn.value=any?1:0;LAMPU.uGlowK.value=GLOWTEX?WIN.value*GLOWAMP:0;if(NUIT_LITE){const nk=TOD.lamp>.6?.88:(TOD.lamp<.4?1:NIGHT_K);if(nk!==NIGHT_K){NIGHT_K=nk;try{perfApply()}catch(e){}}}
   // la carte de lumière n'est redessinée que si un lampadaire a vraiment changé de niveau, et pas plus de ~3 fois/s
   if(_lampDirty&&now-_lastBake>(IS_MOBILE?.9:.3)){_lastBake=now;_lampDirty=false;bakeLampMap()}
   if(now-_ck>.25){_ck=now;const h=hourOf(TOD.t)%24;document.getElementById('clk').textContent=pad2(Math.floor(h))+':'+pad2(Math.floor((h%1)*60))+' · '+TOD.label}}
@@ -1777,8 +1777,8 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,IS_MOBILE?1:1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
-const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[450,380,300,240,200,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
+function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
@@ -1811,7 +1811,7 @@ function shadowRefresh(want,now){
  if(!MAP)return true;
  if(!want)return _shFlush-->0;
  if(SHC.map!==MAP){SHC.map=MAP;SHC.dirty=true}
- if(SHC.dirty||now-SHC.last>8||(now-SHC.last>.45&&(Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.3||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:.7)*DEG)))){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
+ if(SHC.dirty||now-SHC.last>(NUIT_LITE&&TOD.moon?24:8)||(now-SHC.last>.45&&(Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*(NUIT_LITE&&TOD.moon?.45:.3)||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:.7)*DEG)))){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
  return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);

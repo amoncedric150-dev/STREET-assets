@@ -27,9 +27,6 @@ const CFG={
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
  attenteFoulee:.4,     // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
  fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
- freinage:4.5,         // joystick lâché en marche / course : vitesse à laquelle le corps ralentit (par seconde). 4,5 ≈ arrêt en ~0,5 s, les foulées ralentissent avec lui (course → marche → idle) · plus haut = arrêt plus sec · 0 = freinage d'origine du jeu (très court)
- vitesseArret:.9,      // m/s : sous cette vitesse (freinage en cours), l'Idle prend la main au prochain appui de pied
- verrouPieds:true,     // true : en marche / course, le pied d'appui reste FIXE sur le sol pendant son appui (plus de patinage) puis se relâche quand il décolle · false : désactivé
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -347,7 +344,6 @@ function trouverJambes(root){
 function planter(J,P){ // mémorise la place des pieds (repère du joueur)
  P.m.updateMatrixWorld(true);P.m.getWorldQuaternion(_jq2);_jq2.invert();
  J.forEach(L=>{if(L.stop){L.pin.copy(L.pinW);P.m.worldToLocal(L.pin);L.pq.copy(L.pqW).premultiply(_jq2);L.stop=false;L.wst=0;return} // pied déjà posé à l'arrêt : il garde SA place (pas de saut)
-  if(L.lw>.05&&L.lkP){L.pin.copy(L.lkP);P.m.worldToLocal(L.pin);L.foot.getWorldQuaternion(L.pq);L.pq.premultiply(_jq2);L.lw=0;L.lk=false;return} // pied déjà verrouillé en fin de course : l'Idle le prend EXACTEMENT là où il est posé (aucun saut)
   L.foot.getWorldPosition(_jc);L.pin.copy(_jc);P.m.worldToLocal(L.pin);L.foot.getWorldQuaternion(L.pq);L.pq.premultiply(_jq2)})}
 function jambe(L,w,P,gap){
  const{up,leg,foot}=L;
@@ -370,25 +366,6 @@ function jambe(L,w,P,gap){
  foot.getWorldQuaternion(_jq);_jq.slerp(_jq2,w);
  foot.parent.getWorldQuaternion(_jq3).invert();
  foot.quaternion.copy(_jq3.multiply(_jq)).normalize();foot.updateMatrixWorld(true)}
-
-// ---------- anti-patinage en marche / course : le pied d'appui reste FIXE dans le monde pendant son appui ----------
-// Un pied est « posé » quand il est bas et presque immobile par rapport au sol : on mémorise sa place et l'IK le garde là (la jambe se plie / s'étire pour suivre le corps).
-// Il est relâché dès qu'il décolle (ou s'il s'écarte trop de l'animation), en douceur. Seule la position horizontale est tenue : la hauteur reste celle de l'animation.
-function verrouPieds(P,dt,wl,versIdle){
- if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
- const J=PERSO.legs,S=PERSO.sol;if(!J||!S)return;
- const k=CFG.hauteur/1.8,hIn=.03*k,hOut=.065*k,eMax=.2*k,q=THREE.MathUtils.clamp(PERSO.vs||0,0,9); // seuils en mètres du jeu (le personnage fait CFG.hauteur)
- const d=S.deux(),y0=P.m.position.y+CFG.contactSol;let any=false;
- J.forEach((L,i)=>{
-  if(!L.lkP){L.lkP=new THREE.Vector3();L.lw=0;L.lk=false;L.lkn=false;L.lkx=0;L.lkz=0}
-  L.foot.getWorldPosition(_jc);const px=_jc.x,pz=_jc.z,h=d[i]-y0;
-  const sp=(L.lkn&&dt>0)?Math.hypot(px-L.lkx,pz-L.lkz)/dt:99; // vitesse du pied dans le monde (animation brute) : proche de 0 pendant un vrai appui
-  L.lkx=px;L.lkz=pz;L.lkn=true;
-  if(L.lk){const e=Math.hypot(px-L.lkP.x,pz-L.lkP.z);if(h>hOut||e>eMax||(!versIdle&&wl<.3))L.lk=false}
-  else if((versIdle||wl>.6)&&h<hIn&&sp<.6*q+.35){L.lk=true;L.lkP.set(px,0,pz)}
-  L.lw=L.lk?Math.min(1,L.lw+dt*14):Math.max(0,L.lw-dt*10); // prise rapide, relâchement doux
-  if(L.lw>.001){L.pinW.set(L.lkP.x,0,L.lkP.z);L.foot.getWorldQuaternion(L.pqW);L.stop=true;jambe(L,L.lw,P,0);L.stop=false;any=true}});
- if(any)P.m.updateMatrixWorld(true)}
 
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
@@ -486,15 +463,8 @@ PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0,keys=Object.keys(A);
- // freinage progressif : joystick lâché en marche / course → le corps ralentit en ~0,5 s (au lieu de ~0,25 s) : les foulées ralentissent avec lui avant l'arrêt complet.
- // Le jeu applique déjà son propre freinage à MV.v à chaque image : on fixe donc MV.v à la valeur voulue, majorée de ce que le jeu va retirer (le même freinage exp(-11·dt)).
- try{
-  if(CFG.freinage>0&&typeof MV!=='undefined'&&P.tv===0&&!PERSO._hold){
-   if(!PERSO._brk&&v>CFG.vitesseArret&&(PERSO.curK==='walk'||PERSO.curK==='run')){PERSO._brk=true;PERSO._ve=v} // part de la vitesse de cette image : jamais de remontée de vitesse
-   if(PERSO._brk){PERSO._ve*=Math.exp(-CFG.freinage*dt);if(PERSO._ve<.35)PERSO._brk=false;else MV.v=PERSO._ve*Math.exp(11*dt)}}
-  else PERSO._brk=false}catch(e){PERSO._brk=false}
  // le jeu lisse déjà l'accélération et le freinage (inertie) : l'animation suit donc la VRAIE vitesse du corps, sans retard au freinage (sinon les jambes continuent de courir alors que le corps ralentit = pieds qui glissent)
- if(PERSO.vs===undefined)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,(v<PERSO.vs?(PERSO._brk?12:7):14)*dt); // montée vive, descente plus douce : la course / marche continue un court instant pendant que l'Idle se fond (au lieu de se figer d'un coup)
+ if(PERSO.vs===undefined)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,(v<PERSO.vs?7:14)*dt); // montée vive, descente plus douce : la course / marche continue un court instant pendant que l'Idle se fond (au lieu de se figer d'un coup)
  const vs=PERSO.vs;
  if(!PERSO.pw){PERSO.pw={};PERSO.curK=keys.find(k=>A[k]===PERSO.cur)||keys[0]}
  const PW=PERSO.pw;keys.forEach(k=>{if(PW[k]===undefined)PW[k]=k===PERSO.curK?1:0});
@@ -510,9 +480,8 @@ PERSO.update=function(P,dt){
  // joystick lâché : l'Idle démarre TOUT DE SUITE, en même temps que le freinage du corps (avant : on attendait que la vitesse soit presque nulle, le corps se figeait d'abord, puis l'Idle arrivait)
  if(P.tv===0&&A.idle){
   // joystick lâché en pleine foulée : la foulée en cours va jusqu'au prochain appui de pied (max CFG.attenteFoulee), puis l'Idle se fond
-  const a=A[curK],cs=PERSO.cont&&PERSO.cont[curK],loco=(curK==='walk'||curK==='run');
-  if(a&&loco&&CFG.freinage>0&&vs>CFG.vitesseArret){} // freinage en cours : on garde la course / marche (choisie d'après la vitesse : course → marche), la cadence suit la vitesse ; l'Idle viendra sous CFG.vitesseArret
-  else if(a&&cs&&loco&&PW[curK]>.5&&vs>.5){
+  const a=A[curK],cs=PERSO.cont&&PERSO.cont[curK];
+  if(a&&cs&&(curK==='walk'||curK==='run')&&PW[curK]>.9&&vs>.5){
    const ph=a.time/a.getClip().duration;
    if(PERSO._att===undefined){PERSO._att=0;PERSO._ph=ph}
    PERSO._att+=dt;
@@ -522,7 +491,7 @@ PERSO.update=function(P,dt){
    wantK=fini?'idle':curK}
   else wantK='idle'
   // dernier appui de pied atteint : le corps s'arrête LÀ (plus de glissement) ; les pieds, eux, rejoignent naturellement leur position Idle (aucun pied n'est bloqué)
-  if(wantK==='idle'&&!PERSO._hold&&PW.idle<.95){PERSO._hold=true;PERSO._brk=false;try{if(typeof MV!=='undefined')MV.v=0}catch(e){}}}
+  if(wantK==='idle'&&!PERSO._hold&&PW.idle<.95){PERSO._hold=true;try{if(typeof MV!=='undefined')MV.v=0}catch(e){}}}
  else{PERSO._att=undefined;PERSO._hold=false}
 
  if(wantK!==curK){
@@ -560,11 +529,6 @@ PERSO.update=function(P,dt){
     if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);
      let g=[0,0];try{if(PERSO.sol){const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol;g=[THREE.MathUtils.clamp(d[0]-y0,0,.03),THREE.MathUtils.clamp(d[1]-y0,0,.03)]}}catch(e){} // hauteur dont chaque pied flotte au-dessus du sol (au plus 3 cm)
      J.forEach((L,i)=>{if(!L.stop)jambe(L,w,P,g[i])});P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
- // 3b) marche / course / fondu vers l'Idle : le pied d'appui reste fixe sur le sol (voir verrouPieds). Dès que l'Idle a planté les pieds (ci-dessus), c'est lui qui les tient.
- try{if(CFG.verrouPieds&&CFG.pinPieds){
-  const wl=(A.walk?A.walk.getEffectiveWeight():0)+(A.run?A.run.getEffectiveWeight():0);
-  if(!PERSO._pin&&wl>.02)verrouPieds(P,dt,wl,wantK==='idle');
-  else if(PERSO.legs)PERSO.legs.forEach(L=>{L.lk=false;L.lw=0;L.lkn=false})}}catch(e){warn('verrou pieds',e)}
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
