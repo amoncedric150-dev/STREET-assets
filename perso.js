@@ -23,7 +23,7 @@ const CFG={
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
- fonduIdle:.3,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, donc calé sur la durée du freinage (≈0,3 s)
+ fonduIdle:.2,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -322,6 +322,7 @@ function jambe(L,w,P){
 
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
+PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage est prêt (ou a échoué) : l'écran de chargement du jeu l'attend, pour que le personnage apparaisse AVEC la ville
 
 // On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
 function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
@@ -331,7 +332,7 @@ PERSO.initPlayer=function(P){
  PERSO.P=P;
  // le petit bonhomme d'origine est caché tout de suite : seul le GLB doit apparaître (rien n'est visible le temps du chargement)
  P.m.traverse(o=>{if(o!==P.m&&(o.isMesh||o.isSprite||o.isLine))o.visible=false});
- if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');return}
+ if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');PERSO._fini();return}
  charger(getGLTF(),CFG.modele).then(gltf=>{
   const root=gltf.scene;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
@@ -396,8 +397,8 @@ PERSO.initPlayer=function(P){
   return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
    .catch(e=>warn('animation',k,e.message))))
-   .then(()=>{montrer();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+')')});
- }).catch(e=>{warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
+   .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+')')});
+ }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
 };
 
