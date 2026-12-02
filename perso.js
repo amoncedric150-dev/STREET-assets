@@ -31,6 +31,7 @@ const CFG={
  doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  diagPieds:true,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
+ pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -270,6 +271,47 @@ function vitesseRacine(clip,src,hipsH){
  const m=Math.hypot(dx,dz)/dur*(hipsH/hs);
  return(m>.4&&m<12)?m:null}
 
+// ---------- pieds plantés à l'arrêt : le pied reste EXACTEMENT là où il est posé, le corps joue l'animation, les jambes se plient pour suivre (IK à 2 os) ----------
+const _ja=new THREE.Vector3(),_jb=new THREE.Vector3(),_jc=new THREE.Vector3(),_jt=new THREE.Vector3(),_ju=new THREE.Vector3(),_jp=new THREE.Vector3(),_jk=new THREE.Vector3(),_jr=new THREE.Vector3(),_jq=new THREE.Quaternion(),_jq2=new THREE.Quaternion(),_jq3=new THREE.Quaternion();
+function viser(bone,enfant,but){ // tourne l'os pour que la direction os → enfant pointe vers le point « but » (monde)
+ bone.updateMatrixWorld(true);
+ bone.getWorldPosition(_ja);enfant.getWorldPosition(_jb);
+ _jb.sub(_ja);_jr.copy(but).sub(_ja);
+ if(_jb.lengthSq()<1e-10||_jr.lengthSq()<1e-10)return;
+ _jq.setFromUnitVectors(_jb.normalize(),_jr.normalize());
+ bone.getWorldQuaternion(_jq2);_jq2.premultiply(_jq);
+ bone.parent.getWorldQuaternion(_jq3).invert();
+ bone.quaternion.copy(_jq3.multiply(_jq2)).normalize();
+ bone.updateMatrixWorld(true)}
+function trouverJambes(root){
+ const b={};root.traverse(o=>{if(o.isBone)b[cle(o.name).toLowerCase()]=o});
+ const mk=c=>(b[c+'upleg']&&b[c+'leg']&&b[c+'foot'])?{up:b[c+'upleg'],leg:b[c+'leg'],foot:b[c+'foot'],pin:new THREE.Vector3(),pq:new THREE.Quaternion()}:null;
+ const L=mk('left'),R=mk('right');return(L&&R)?[L,R]:null}
+function planter(J,P){ // mémorise la place des pieds (repère du joueur)
+ P.m.updateMatrixWorld(true);P.m.getWorldQuaternion(_jq2);_jq2.invert();
+ J.forEach(L=>{L.foot.getWorldPosition(_jc);L.pin.copy(_jc);P.m.worldToLocal(L.pin);L.foot.getWorldQuaternion(L.pq);L.pq.premultiply(_jq2)})}
+function jambe(L,w,P){
+ const{up,leg,foot}=L;
+ up.getWorldPosition(_ja);leg.getWorldPosition(_jb);foot.getWorldPosition(_jc);
+ const l1=_ja.distanceTo(_jb),l2=_jb.distanceTo(_jc);
+ _jt.copy(L.pin);P.m.localToWorld(_jt);_jt.y=_jc.y;            // la hauteur reste celle de l'animation (le sol est géré à part)
+ _jt.sub(_jc).multiplyScalar(w).add(_jc);                       // w : 0 = pas de correction · 1 = pied planté
+ const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,l1+l2-1e-3);
+ _ju.copy(_jt).sub(_ja).normalize();
+ const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
+ _jp.copy(_jb).sub(_ja);_jp.addScaledVector(_ju,-_jp.dot(_ju));    // le genou garde son sens de pliure
+ if(_jp.lengthSq()<1e-8)return;
+ _jp.normalize();
+ _jk.copy(_ja).addScaledVector(_ju,a).addScaledVector(_jp,h);
+ viser(up,leg,_jk);
+ _jt.copy(_ja).addScaledVector(_ju,d);                           // cheville atteignable
+ viser(leg,foot,_jt);
+ // le pied garde aussi son orientation (il ne pivote plus sur le sol)
+ P.m.getWorldQuaternion(_jq2);_jq2.multiply(L.pq);
+ foot.getWorldQuaternion(_jq);_jq.slerp(_jq2,w);
+ foot.parent.getWorldQuaternion(_jq3).invert();
+ foot.quaternion.copy(_jq3.multiply(_jq)).normalize();foot.updateMatrixWorld(true)}
+
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 
@@ -397,6 +439,15 @@ PERSO.update=function(P,dt){
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
   posture(k,vite?dt*5:dt);   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
+ // 3) pieds plantés à l'arrêt (IK) : actif tant que l'Idle domine, relâché en douceur dès qu'on repart
+ try{if(CFG.pinPieds){
+  const wi=A.idle?A.idle.getEffectiveWeight():0;
+  if(wi<.5)PERSO._pin=false;
+  else{P.m.updateMatrixWorld(true);
+   if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
+   const J=PERSO.legs;
+   if(J){if(!PERSO._pin&&wi>.95){planter(J,P);PERSO._pin=true}
+    if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);J.forEach(L=>jambe(L,w,P));P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
