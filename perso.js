@@ -38,6 +38,10 @@ const CFG={
  diagPieds:true,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
  pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
+ habitsClair:.8,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
+ reliefHabits:1.3,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
+ contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
+ contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -121,36 +125,38 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
 
 // ---------- lumière : le personnage reçoit la même « carte de lumière » des lampadaires que le sol ----------
 // (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
-const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.035,.04,.055)},uPLift:{value:0},uPDir:{value:new THREE.Vector3(.3,.8,.5).normalize()},uPNight:{value:1}};
+const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.035,.04,.055)},uPLift:{value:0},uPDir:{value:new THREE.Vector3(.3,.8,.5).normalize()},uPNight:{value:1},uPClair:{value:CFG.habitsClair}};
 function lumiere(m){
  if(!m||m.userData.persoLum)return;m.userData.persoLum=true;m.userData.lampOn=true; // lampOn : le jeu (patchLampLight) ne remplace plus ce shader par le sien
 
  const rouge=CFG.habitsRouge&&!/hair|lash|brow|eye|teeth|tongue|cil|cheveux|dent|langue/i.test(m.name||''); // yeux, dents, cheveux : jamais teintés
+ // éclaircissement des tons très sombres : un habit noir (albédo ~0) × lumière du soleil = noir pur, sans plis. On remonte la couleur de base des pixels quasi noirs (en gardant leurs variations, donc les plis de la texture), puis c'est la vraie lumière du jeu qui les révèle avec le relief. Yeux, dents, cils : jamais touchés.
+ const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));';
  m.onBeforeCompile=sh=>{
   try{
    Object.assign(sh.uniforms,PUNI);
    ['uLampMap','uLampP','uLampCol','uLampOn'].forEach(k=>{if(typeof LAMPU!=='undefined'&&LAMPU[k])sh.uniforms[k]=LAMPU[k]});
    sh.fragmentShader=sh.fragmentShader
-    .replace('#include <common>','#include <common>\nuniform sampler2D uLampMap;uniform vec4 uLampP;uniform vec3 uLampCol;uniform float uLampOn;uniform vec3 uPPos;uniform vec3 uPAmb;uniform float uPLift;uniform vec3 uPDir;uniform float uPNight;')
+    .replace('#include <common>','#include <common>\nuniform sampler2D uLampMap;uniform vec4 uLampP;uniform vec3 uLampCol;uniform float uLampOn;uniform vec3 uPPos;uniform vec3 uPAmb;uniform float uPLift;uniform vec3 uPDir;uniform float uPNight;uniform float uPClair;')
     .replace('#include <map_fragment>','#include <map_fragment>\n'+(rouge?
      // habits : les pixels peu colorés (noir / gris) deviennent rouges ; la luminosité de la texture est gardée, donc plis et détails restent. Peau (colorée), blanc (t-shirt, yeux) et chaussures rouges ne bougent pas.
      'float rgL=dot(diffuseColor.rgb,vec3(.299,.587,.114));float rgS=(max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b)))/max(max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)),.04);'+
      'float rgM=(1.0-smoothstep(.16,.30,rgS))*(1.0-smoothstep(.55,.75,rgL));float rgR=clamp(rgL*3.2+.10,0.0,1.0);'+
-     'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(rgR,rgR*.07,rgR*.05),rgM);':''))
+     'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(rgR,rgR*.07,rgR*.05),rgM);':'')+clair)
     .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+
      'vec3 plU=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);vec3 plN=normalize(normal);float plH=dot(plN,plU)*.5+.5;'+ // 1 = surface tournée vers le haut, 0 = vers le bas
      'vec3 plD=normalize((viewMatrix*vec4(uPDir,0.0)).xyz);float plNL=clamp(dot(plN,plD)*.5+.5,0.0,1.0);plNL*=plNL;'+ // 1 = surface tournée vers la lune / le soleil : donne du relief au corps (côté éclairé, côté ombre) au lieu d'un aplat
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
-     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb;'+
-     'vec3 plA=pow(max(diffuseColor.rgb,vec3(.0001)),vec3(.78));'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière (sinon noir × lumière = noir), sans changer sa teinte
+     'float plL=dot(plO,vec3(.299,.587,.114));vec3 plB=plO;'+
+     'vec3 plA=pow(max(plO,vec3(.0001)),vec3(.78));'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière (sinon noir × lumière = noir), sans changer sa teinte
      'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.25);'+ // lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
      'float plW=1.0-.5*smoothstep(.3,.8,plL);'+ // les tons clairs (t-shirt) sont moins relevés : ils ne brûlent pas
      'totalEmissiveRadiance+=plB*uPAmb*(.6+.4*plH);'+
      'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.3+.7*plH)*.6*plW;'+ // lumière des lampadaires (même carte de lumière que le sol)
      'totalEmissiveRadiance+=plA*uPLift*uPNight*(.4*(.5+.5*plH)+.8*plNL)*plW;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
   }catch(e){warn('lumière',e)}};
- m.customProgramCacheKey=()=>'persoLum'+(rouge?'R':'');
+ m.customProgramCacheKey=()=>'persoLum2'+(rouge?'R':'')+(clair.length>30?'C':'');
  m.needsUpdate=true}
 
 // ---------- matériau : garantit que le personnage réagit au soleil, à l'hémisphère et au ciel ----------
@@ -367,6 +373,27 @@ function jambe(L,w,P,gap){
  foot.parent.getWorldQuaternion(_jq3).invert();
  foot.quaternion.copy(_jq3.multiply(_jq)).normalize();foot.updateMatrixWorld(true)}
 
+// ---------- pied posé sur le sol en marche / course : on descend la cheville de « gap » mètres (IK à 2 os), le pied garde sa place horizontale ET son orientation ----------
+const _kq=new THREE.Quaternion();
+function collerPied(L,gap){
+ const{up,leg,foot}=L;
+ up.getWorldPosition(_ja);leg.getWorldPosition(_jb);foot.getWorldPosition(_jc);
+ foot.getWorldQuaternion(_kq); // orientation du pied (celle de l'animation) à rendre après
+ const l1=_ja.distanceTo(_jb),l2=_jb.distanceTo(_jc);
+ _jt.copy(_jc);_jt.y-=gap;
+ const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,l1+l2-1e-3);
+ _ju.copy(_jt).sub(_ja).normalize();
+ const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
+ _jp.copy(_jb).sub(_ja);_jp.addScaledVector(_ju,-_jp.dot(_ju));      // le genou garde son sens de pliure
+ if(_jp.lengthSq()<1e-8)return;
+ _jp.normalize();
+ _jk.copy(_ja).addScaledVector(_ju,a).addScaledVector(_jp,h);
+ viser(up,leg,_jk);
+ _jt.copy(_ja).addScaledVector(_ju,d);
+ viser(leg,foot,_jt);
+ foot.parent.getWorldQuaternion(_jq3).invert();
+ foot.quaternion.copy(_jq3.multiply(_kq)).normalize();foot.updateMatrixWorld(true)}
+
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage est prêt (ou a échoué) : l'écran de chargement du jeu l'attend, pour que le personnage apparaisse AVEC la ville
@@ -409,6 +436,7 @@ PERSO.initPlayer=function(P){
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
+     if(m.normalMap&&m.normalScale&&!m.userData.relief&&CFG.reliefHabits!==1){m.userData.relief=1;m.normalScale.multiplyScalar(CFG.reliefHabits)} // plis un peu plus marqués
      lumiere(m);
      if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
      m.needsUpdate=true})}
@@ -537,7 +565,7 @@ PERSO.update=function(P,dt){
   {const V=PUNI.uPAmb.value,l=(V.x+V.y+V.z)/3;V.set(l,l,l)} // lumière d'ambiance NEUTRE : le bleu du ciel de nuit ne teinte plus le personnage // couleur du ciel/soleil atténuée (soleil couchant orange = habit marron sinon)
   // niveau de nuit : calculé directement sur la force de la lumière du jeu (hémisphère + soleil/lune) : 0 en plein jour, 1 la nuit, progressif au coucher / à l'aube
   const E=hemi.intensity+.5*(sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0));PUNI.uPLift.value=1-THREE.MathUtils.smoothstep(E,.2,.55)}}catch(e){}
- try{PUNI.uPNight.value=CFG.nuitLum;if(typeof SUNDIR!=='undefined'&&SUNDIR)PUNI.uPDir.value.copy(SUNDIR)}catch(e){}
+ try{PUNI.uPClair.value=CFG.habitsClair;PUNI.uPNight.value=CFG.nuitLum;if(typeof SUNDIR!=='undefined'&&SUNDIR)PUNI.uPDir.value.copy(SUNDIR)}catch(e){}
  // recalage vertical : le point le plus bas des pieds touche le sol.
  // À l'arrêt : suivi immédiat. En marche / course : le corps ne « colle » plus au pied le plus bas à chaque image (les pieds quittent le sol à chaque foulée, ça faisait trembler tout le corps) :
  // on remonte vite si un pied s'enfonce dans le sol, mais on ne redescend que lentement, ce qui garde le rebond naturel de la course.
@@ -560,6 +588,19 @@ PERSO.update=function(P,dt){
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
   PERSO.base-=ecart*(1-Math.exp(-r*dt));
   PERSO.model.position.y=PERSO.base+bob;
+  // contact des pieds en marche / course : le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui.
+  // Chaque pied dont la semelle approche du sol est donc posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol). Un pied vraiment en l'air (balancier) n'est pas touché.
+  try{if(CFG.contactPieds){
+   const wi2=A.idle?A.idle.getEffectiveWeight():0,wk=1-THREE.MathUtils.smoothstep(wi2,.25,.5); // 1 en mouvement → 0 à l'Idle (là, ce sont les pieds plantés qui prennent le relais)
+   if(wk>.01&&((PW.walk||0)>.05||(PW.run||0)>.05)){
+    if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
+    const J=PERSO.legs;
+    if(J){P.m.updateMatrixWorld(true);
+     const d=S.deux(),y0=P.m.position.y+CFG.contactSol,B=CFG.contactBande;
+     J.forEach((L,i)=>{const h=d[i]-y0; // hauteur de la semelle au-dessus du sol (J[0] = gauche, J[1] = droit, comme deux())
+      if(h>.002){const f=1-THREE.MathUtils.smoothstep(h,B[0],B[1]),gap=Math.min(h,.14)*f*wk;
+       if(gap>.002)collerPied(L,gap)}});
+     P.m.updateMatrixWorld(true)}}}}catch(e){warn('contact pieds',e)}
   if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
