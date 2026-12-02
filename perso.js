@@ -15,7 +15,7 @@ const CFG={
   'Ch06_light.glb'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
-  walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
+  walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
  hauteur:3,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
@@ -42,6 +42,7 @@ const CFG={
  reliefHabits:1.3,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
  contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
+ diagMarche:true,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -394,6 +395,12 @@ function collerPied(L,gap){
  foot.parent.getWorldQuaternion(_jq3).invert();
  foot.quaternion.copy(_jq3.multiply(_kq)).normalize();foot.updateMatrixWorld(true)}
 
+// de combien (m) la cheville peut encore descendre avant que la jambe soit tendue au maximum (au-delà, l'IK ne peut plus poser le pied : c'est le bassin qui doit descendre)
+function capaciteBas(L){
+ L.up.getWorldPosition(_ja);L.leg.getWorldPosition(_jb);L.foot.getWorldPosition(_jc);
+ const l=_ja.distanceTo(_jb)+_jb.distanceTo(_jc)-.002,dx=_jc.x-_ja.x,dy=_jc.y-_ja.y,dz=_jc.z-_ja.z,n2=dx*dx+dy*dy+dz*dz;
+ return dy+Math.sqrt(Math.max(0,dy*dy-n2+l*l))}
+
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage est prêt (ou a échoué) : l'écran de chargement du jeu l'attend, pour que le personnage apparaisse AVEC la ville
@@ -594,19 +601,26 @@ PERSO.update=function(P,dt){
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
   PERSO.base-=ecart*(1-Math.exp(-r*dt));
   PERSO.model.position.y=PERSO.base+bob;
-  // contact des pieds en marche / course : le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui.
-  // Chaque pied dont la semelle approche du sol est donc posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol). Un pied vraiment en l'air (balancier) n'est pas touché.
+  // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
+  // 1) chaque pied dont la semelle approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol) · un pied enfoncé dans le sol est remonté
+  // 2) si la jambe est déjà tendue au maximum et ne peut plus descendre, le bassin descend de la différence (sinon le pied resterait flottant) · un pied vraiment en l'air (balancier) n'est pas touché
   try{if(CFG.contactPieds){
    const wi2=A.idle?A.idle.getEffectiveWeight():0,wk=1-THREE.MathUtils.smoothstep(wi2,.25,.5); // 1 en mouvement → 0 à l'Idle (là, ce sont les pieds plantés qui prennent le relais)
    if(wk>.01&&((PW.walk||0)>.05||(PW.run||0)>.05)){
     if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
     const J=PERSO.legs;
-    if(J){P.m.updateMatrixWorld(true);
-     const d=S.deux(),y0=P.m.position.y+CFG.contactSol,B=CFG.contactBande;
-     J.forEach((L,i)=>{const h=d[i]-y0; // hauteur de la semelle au-dessus du sol (J[0] = gauche, J[1] = droit, comme deux())
-      if(h>.002){const f=1-THREE.MathUtils.smoothstep(h,B[0],B[1]),gap=Math.min(h,.14)*f*wk;
-       if(gap>.002)collerPied(L,gap)}});
-     P.m.updateMatrixWorld(true)}}}}catch(e){warn('contact pieds',e)}
+    if(J){const B=CFG.contactBande,y0=P.m.position.y+CFG.contactSol;
+     const vouloir=h=>h>0?Math.min(h,.14)*(1-THREE.MathUtils.smoothstep(h,B[0],B[1])):Math.max(h,-.14); // + : pied à descendre · − : pied enfoncé, à remonter
+     P.m.updateMatrixWorld(true);
+     let d=S.deux(),need=0; // J[0] = gauche, J[1] = droit, comme deux()
+     J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(g>.002)need=Math.max(need,g-capaciteBas(L))});
+     const dr0=PERSO._dr||0;PERSO._dr=dr0+(Math.min(.06,need)-dr0)*Math.min(1,14*dt); // descente du bassin lissée (pas de saccade)
+     if(PERSO._dr>.002){PERSO.model.position.y-=PERSO._dr;P.m.updateMatrixWorld(true);d=S.deux()}
+     J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(Math.abs(g)>.002)collerPied(L,g)});
+     P.m.updateMatrixWorld(true);
+     if(CFG.diagMarche&&wk>.9){const e=S.deux(),lo=Math.min(e[0],e[1])-y0,G=PERSO._dg||(PERSO._dg={t:0,n:0,s:0,mx:-1e9});G.t+=dt;G.n++;G.s+=lo;if(lo>G.mx)G.mx=lo;
+      if(G.t>2){status('Marche : le pied le plus bas est à '+Math.round(G.s/G.n*1000)+' mm du sol en moyenne, pire moment '+Math.round(G.mx*1000)+' mm (0 = bien posé) · bassin −'+Math.round((PERSO._dr||0)*1000)+' mm',2500);PERSO._dg=null}}}}
+   else{PERSO._dr=0;PERSO._dg=null}}}catch(e){warn('contact pieds',e)}
   if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
