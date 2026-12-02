@@ -21,7 +21,7 @@ const CFG={
  hauteur:2.2,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:.005,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,5 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.22,            // durée du fondu entre deux animations (secondes)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -158,9 +158,9 @@ function installerSol(root){
   if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.skinIndex||!o.skeleton)return;
   const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bs=o.skeleton.bones,idx=[],gs=[];
   const C=(at,i,k)=>k===0?at.getX(i):k===1?at.getY(i):k===2?at.getZ(i):at.getW(i); // getComponent n'existe pas dans three r147
-  for(let i=0;i<si.count;i+=2){let best=0,bw=-1;
-   for(let k=0;k<4;k++){const w=C(sw,i,k);if(w>bw){bw=w;best=C(si,i,k)}}
-   if(bw>.5&&pieds.has(bs[best])){idx.push(i);gs.push(/left/i.test(bs[best].name)?1:0)}}
+  for(let i=0;i<si.count;i++){let fw=0,lw=0,rw=0; // poids total sur les os du pied (pied + orteils) : une semelle à plat est partagée entre pied et orteils, l'ancien test (un seul os > 50 %) l'ignorait et le personnage flottait à l'arrêt
+   for(let k=0;k<4;k++){const w=C(sw,i,k),b=bs[C(si,i,k)];if(w>0&&pieds.has(b)){fw+=w;if(/left/i.test(b.name))lw+=w;else rw+=w}}
+   if(fw>.35){idx.push(i);gs.push(lw>=rw?1:0)}}
   if(idx.length)lots.push({m:o,idx,gs})});
  if(!lots.length)return null;
  const v=new THREE.Vector3();
