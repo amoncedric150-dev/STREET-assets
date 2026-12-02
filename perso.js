@@ -468,8 +468,6 @@ PERSO.update=function(P,dt){
   if(wantK==='idle'&&!PERSO._hold&&PW.idle<.95){PERSO._hold=true;try{if(typeof MV!=='undefined')MV.v=0}catch(e){}}}
  else{PERSO._att=undefined;PERSO._hold=false}
 
- if(wantK==='idle'&&(curK==='walk'||curK==='run')&&!PERSO._stopOn){PERSO._stopOn=true;PERSO._stopInit=true} // l'arrêt commence : le pied d'appui va être planté (plus de glissement)
- else if(wantK!=='idle')PERSO._stopOn=false;
  if(wantK!==curK){
   // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) en se calant sur l'animation de marche/course la plus présente
   if(wantK!=='idle'&&PW[wantK]<.02){
@@ -494,34 +492,6 @@ PERSO.update=function(P,dt){
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
- // 2b) ARRÊT depuis la marche / course, en 3 temps, sans jamais glisser :
- //  1. le pied posé reste planté là où il est (le corps s'arrête, le pied ne bouge plus) ; l'autre pied se plante dès qu'il touche le sol
- //  2. quand l'Idle est presque installé, chaque pied FAIT UN PETIT PAS (soulevé, déplacé, reposé à plat) pour rejoindre sa place de repos : c'est un vrai pas, pas un glissement
- //  3. les deux pieds sont à plat sur le sol, la posture Idle normale prend le relais
- try{if(CFG.pinPieds&&PERSO.sol){
-  if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
-  const J=PERSO.legs;
-  if(J){P.m.updateMatrixWorld(true);
-   const wi0=A.idle?A.idle.getEffectiveWeight():0;
-   const pinW=L=>{L.foot.getWorldPosition(L.pinW);L.foot.getWorldQuaternion(L.pqW);L.stop=true;L.wst=1;L.st=-1;L.done=false;L.gp=0;L.lift=0};
-   let gp=[0,0];
-   if(J.some(L=>L.stop)||PERSO._stopOn){const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol;gp=[Math.max(0,d[0]-y0),Math.max(0,d[1]-y0)]}
-   if(PERSO._stopOn){
-    if(PERSO._stopInit){PERSO._stopInit=false;J.forEach(L=>{L.stop=false;L.wst=0});const i=gp[0]<=gp[1]?0:1;if(gp[i]<.05)pinW(J[i])}
-    else if(wi0>.5)J.forEach((L,i)=>{if(!L.stop&&gp[i]<.015)pinW(L)});
-    if(wi0>.85){ // l'Idle est presque là : un pied non encore posé est déjà à sa place de repos ; les pieds posés font leur pas, un à la fois
-     J.forEach(L=>{if(!L.stop){pinW(L);L.done=true}});
-     if(!J.some(L=>L.stop&&L.st>=0&&L.st<1)){const n=J.find(L=>L.stop&&!L.done);if(n){n.st=0;n.p0.copy(n.pinW);n.q0.copy(n.pqW)}}}}
-   J.forEach((L,i)=>{if(!L.stop)return;
-    if(!PERSO._stopOn){L.wst-=dt/.2;if(L.wst<=0){L.stop=false;L.wst=0;L.lift=0;return}}
-    else if(L.st>=0&&L.st<1){ // pas de repos en cours : vers la vraie place Idle (position actuelle du pied dans l'animation), avec un petit soulèvement
-     L.foot.getWorldPosition(_sr);L.foot.getWorldQuaternion(_sq);
-     L.st=Math.min(1,L.st+dt/.28);const e=L.st*L.st*(3-2*L.st);
-     L.pinW.set(L.p0.x+(_sr.x-L.p0.x)*e,0,L.p0.z+(_sr.z-L.p0.z)*e);L.pqW.copy(L.q0).slerp(_sq,e);L.lift=.05*Math.sin(Math.PI*e);
-     if(L.st>=1){L.done=true;L.pinW.copy(_sr);L.pqW.copy(_sq);L.lift=0}}
-    L.gp+=(Math.min(.08,gp[i])-L.gp)*(1-Math.exp(-10*dt)); // le pied est posé À PLAT : s'il flotte au-dessus du sol (comme sur ta capture : 5 cm), il descend
-    jambe(L,L.wst,P,L.gp-L.lift)});
-   P.m.updateMatrixWorld(true)}}}catch(e){warn('pied d\'arrêt',e)}
  // 3) pieds plantés à l'arrêt (IK) : seulement UNE FOIS l'Idle installé (les pieds ont alors rejoint naturellement leur position Idle, en suivant le fondu) ; relâché en douceur dès qu'on repart
  try{if(CFG.pinPieds){
   const wi=A.idle?A.idle.getEffectiveWeight():0;
