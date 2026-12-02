@@ -23,6 +23,7 @@ const CFG={
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
+ idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
  fonduIdle:.2,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -436,6 +437,7 @@ PERSO.update=function(P,dt){
   if(wantK!=='idle'&&PW[wantK]<.02){
    let ref=null,best=.05;['walk','run'].forEach(k=>{if(k!==wantK&&A[k]&&PW[k]>best){best=PW[k];ref=k}});
    A[wantK].time=ref?A[ref].time/A[ref].getClip().duration*A[wantK].getClip().duration:0}
+  else if(wantK==='idle'&&PW.idle<.02)A.idle.time=Math.min(CFG.idleDepart,A.idle.getClip().duration*.9); // Idle déjà « en route » quand il prend la main
   PERSO.curK=wantK;PERSO.cur=A[wantK];PERSO._diag=0;PERSO._dn=0} // le contrôle des pieds se relance
  // FONDU : chaque animation a un poids qui glisse en douceur vers sa cible (1 pour l'animation voulue, 0 pour les autres).
  // Si on change d'avis en plein fondu (course → marche → idle), rien ne saute : le poids repart d'où il est.
