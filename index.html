@@ -1815,15 +1815,20 @@ function shadowRefresh(want,now){
  return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
+const MV={v:0,dx:0,dz:0}; // inertie du joueur
 (function loop(){requestAnimationFrame(loop);if(performance.now()/1000-tPrev<1/FPS_CAP-.004)return; // plafond d'images : 30 i/s (bouton « Images » pour passer à 60) — cadence régulière, moins de chauffe
  const now=performance.now()/1000,raw=now-tPrev,dt=Math.min(.05,raw);tPrev=now;
  if(MAP){
   const m=Math.min(1,Math.hypot(jx,jy));
+  let tv=0; // vitesse voulue
   if(m>0){const fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=Math.cos(yaw),rz=-Math.sin(yaw);
    let mx=fx*jy+rx*jx,mz=fz*jy+rz*jx;const l=Math.hypot(mx,mz)||1;mx/=l;mz/=l;
-   const v=(m>.9?6:(1.5+m*2.5))*INTERIORS.api.k;P.spd=v;
-   const sx=mx*v*dt,sz=mz*v*dt;if(canStand(P.x+sx,P.z))P.x+=sx;if(canStand(P.x,P.z+sz))P.z+=sz;
-   P.face=turnTo(P.face,Math.atan2(mx,mz),10*dt)}else P.spd=0;
+   tv=(m>.9?6:(1.5+m*2.5))*INTERIORS.api.k;MV.dx=mx;MV.dz=mz;
+   P.face=turnTo(P.face,Math.atan2(mx,mz),10*dt)}
+  // inertie : la vitesse monte et descend en douceur (plus d'arrêt net : le corps ralentit pendant que l'animation passe course → marche → idle, donc les pieds ne glissent pas)
+  MV.v+=(tv-MV.v)*(1-Math.exp(-(tv>MV.v?8:9)*dt));if(tv===0&&MV.v<.1)MV.v=0;
+  P.spd=MV.v;
+  if(MV.v>0){const sx=MV.dx*MV.v*dt,sz=MV.dz*MV.v*dt;if(canStand(P.x+sx,P.z))P.x+=sx;if(canStand(P.x,P.z+sz))P.z+=sz}
   P.y+=(groundAt(P.x,P.z)-P.y)*Math.min(1,12*dt);
   P.m.position.set(P.x,P.y,P.z);P.m.rotation.y=P.face;animate(P.m,dt,P.spd);if(window.PERSO)PERSO.update(P,dt);
   if(!INTERIORS.api.active)npcs.forEach(n=>updateNPC(n,dt));updateCam(dt,now);INTERIORS.api.frame(dt,now);

@@ -22,7 +22,8 @@ const CFG={
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
- fondu:.22,            // durée du fondu entre deux animations (secondes)
+ fondu:.25,            // durée du fondu marche ↔ course (secondes)
+ fonduIdle:.35,        // durée du fondu vers / depuis l'idle (secondes) : plus long = arrêt plus doux
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -381,7 +382,7 @@ PERSO.initPlayer=function(P){
   const ajouter=(k,clip,src)=>{if(!clip)return;
    const rc=retarget(clip,bones,k,src,root,REST);
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
-   const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);PERSO.actions[k]=a};
+   const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(0);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
@@ -411,40 +412,44 @@ PERSO.ombre=function(on,g,kx,kz,op){
 PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
- const A=PERSO.actions,v=P.spd||0;
- // vitesse lissée : le passage marche → course ne fait plus de saut brutal (c'était la cause du côté « pas fluide »)
- // à l'arrêt : idle IMMÉDIAT (sinon les jambes continuaient à marcher sur place = pieds qui glissent) ; le lissage ne sert qu'à l'accélération
- if(PERSO.vs===undefined||v<CFG.seuilMarche)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,10*dt);
- const vs=PERSO.vs,cur=PERSO.cur;
+ const A=PERSO.actions,v=P.spd||0,keys=Object.keys(A);
+ // le jeu lisse déjà l'accélération et le freinage (inertie) : l'animation suit donc la VRAIE vitesse du corps, sans retard au freinage (sinon les jambes continuent de courir alors que le corps ralentit = pieds qui glissent)
+ if(PERSO.vs===undefined||v<PERSO.vs)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,14*dt);
+ const vs=PERSO.vs;
+ if(!PERSO.pw){PERSO.pw={};PERSO.curK=keys.find(k=>A[k]===PERSO.cur)||keys[0]}
+ const PW=PERSO.pw;keys.forEach(k=>{if(PW[k]===undefined)PW[k]=k===PERSO.curK?1:0});
+ const curK=PERSO.curK;
  // petite marge (hystérésis) : plus de va-et-vient entre deux animations quand la vitesse flotte autour d'un seuil
  const VA=PERSO.vAnim||{},vW=VA.walk||CFG.vitesseMarche,vR=VA.run||CFG.vitesseCourse;
  const seuilC=(VA.walk&&VA.run)?Math.min(3.0,Math.sqrt(vW*1.7*vR*.55)):CFG.seuilCourse; // passe en course là où marche et course patinent le moins (jamais au-delà de 3 m/s : au-dessus, la marche serait trop accélérée)
- const sc=cur===A.run?seuilC-.4:seuilC,sm=(cur===A.walk||cur===A.run)?CFG.seuilMarche-.1:CFG.seuilMarche;
- let want=A.idle||cur;
- if(vs>sc&&A.run)want=A.run;
- else if(vs>sm&&A.walk)want=A.walk;
- else if(vs>sm&&A.run)want=A.run;
+ const sc=curK==='run'?seuilC-.4:seuilC,sm=(curK==='walk'||curK==='run')?CFG.seuilMarche-.1:CFG.seuilMarche;
+ let wantK=A.idle?'idle':curK;
+ if(vs>sc&&A.run)wantK='run';
+ else if(vs>sm&&A.walk)wantK='walk';
+ else if(vs>sm&&A.run)wantK='run';
 
- if(want!==cur){
-  // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) pour que le fondu reste fluide
-  const ph=(cur&&cur!==A.idle&&want!==A.idle)?cur.time/cur.getClip().duration:null;
-  want.reset().play();
-  if(ph!==null)want.time=ph*want.getClip().duration;
-  if(cur)cur.crossFadeTo(want,want===A.idle?.12:CFG.fondu,false);
-  PERSO.cur=want;PERSO._snap=.7;PERSO._diag=0;PERSO._dn=0} // changement d'animation : recalage rapide pendant 0,7 s, et le contrôle des pieds se relance
- PERSO._snap=Math.max(0,(PERSO._snap||0)-dt);
- const vite=want===A.idle||PERSO._snap>0; // à l'arrêt (ou juste après un changement) : le sol et la posture sont suivis sans retard
- // la cadence des pas suit la vitesse réelle : pas de « patinage », et plus d'accélération exagérée en marche
- let ts=1;
- if(want===A.walk)ts=THREE.MathUtils.clamp(vs/vW,.5,1.8);
- else if(want===A.run)ts=THREE.MathUtils.clamp(vs/vR,.5,1.3);
- want.timeScale+=(ts-want.timeScale)*Math.min(1,6*dt); // cadence lissée : plus de saccades quand la vitesse varie
+ if(wantK!==curK){
+  // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) en se calant sur l'animation de marche/course la plus présente
+  if(wantK!=='idle'&&PW[wantK]<.02){
+   let ref=null,best=.05;['walk','run'].forEach(k=>{if(k!==wantK&&A[k]&&PW[k]>best){best=PW[k];ref=k}});
+   A[wantK].time=ref?A[ref].time/A[ref].getClip().duration*A[wantK].getClip().duration:0}
+  PERSO.curK=wantK;PERSO.cur=A[wantK];PERSO._diag=0;PERSO._dn=0} // le contrôle des pieds se relance
+ // FONDU : chaque animation a un poids qui glisse en douceur vers sa cible (1 pour l'animation voulue, 0 pour les autres).
+ // Si on change d'avis en plein fondu (course → marche → idle), rien ne saute : le poids repart d'où il est.
+ {const dur=wantK==='idle'?CFG.fonduIdle:CFG.fondu,E={};let som=0;
+  keys.forEach(k=>{const t=k===wantK?1:0,p=PW[k],d=dt/dur;PW[k]=t>p?Math.min(t,p+d):Math.max(t,p-d);const q=PW[k];E[k]=q*q*(3-2*q);som+=E[k]}); // courbe en S : départ et arrivée du fondu sans à-coup
+  keys.forEach(k=>A[k].setEffectiveWeight(som>1e-5?E[k]/som:(k===wantK?1:0)))} // somme toujours = 1 (sinon three.js mélange avec la pose en T)
+ // la cadence des pas suit la vitesse réelle de CHAQUE animation (même pendant un fondu) : pas de patinage, pas d'accélération exagérée
+ if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,1.8);
+ if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
+ if(A.idle)A.idle.timeScale=1;
  PERSO.mixer.update(dt);
+ const wiS=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,1):0; // 0 en mouvement → 1 à l'arrêt complet
  // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
  try{
   PERSO.holder.quaternion.identity();P.m.updateMatrixWorld(true); // pose brute de l'animation
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
-  posture(k,vite?dt*5:dt);   // 1) tout le corps à la verticale (penchement fixe)
+  posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
  // 3) pieds plantés à l'arrêt (IK) : actif tant que l'Idle domine, relâché en douceur dès qu'on repart
  try{if(CFG.pinPieds){
@@ -462,12 +467,16 @@ PERSO.update=function(P,dt){
   PUNI.uPAmb.value.set(.035+hemi.color.r*hi+sun.color.r*si,.04+hemi.color.g*hi+sun.color.g*si,.055+hemi.color.b*hi+sun.color.b*si);
   {const V=PUNI.uPAmb.value,l=(V.x+V.y+V.z)/3;V.set(l+(V.x-l)*.45,l+(V.y-l)*.45,l+(V.z-l)*.45)} // couleur du ciel/soleil atténuée (soleil couchant orange = habit marron sinon)
   const al=(PUNI.uPAmb.value.x+PUNI.uPAmb.value.y+PUNI.uPAmb.value.z)/3;PUNI.uPLift.value=THREE.MathUtils.clamp(1-al*3,0,1)}}catch(e){}
- // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
+ // recalage vertical : le point le plus bas des pieds touche le sol.
+ // À l'arrêt : suivi immédiat. En marche / course : le corps ne « colle » plus au pied le plus bas à chaque image (les pieds quittent le sol à chaque foulée, ça faisait trembler tout le corps) :
+ // on remonte vite si un pied s'enfonce dans le sol, mais on ne redescend que lentement, ce qui garde le rebond naturel de la course.
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
   const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-CFG.contactSol,-.3,.3);
-  PERSO.model.position.y-=ecart*(vite?1:1-Math.exp(-18*dt))
-  if(CFG.diagPieds&&!PERSO._diag&&cur===A.idle&&want===A.idle&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
+  const wiV=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,.8):0;
+  const r0=3+60*wiV,r=ecart<0?Math.max(20,r0):r0;
+  PERSO.model.position.y-=ecart*(1-Math.exp(-r*dt));
+  if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
 window.PERSO=PERSO;
