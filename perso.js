@@ -23,7 +23,7 @@ const CFG={
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
- fonduIdle:.35,        // durée du fondu vers / depuis l'idle (secondes) : plus long = arrêt plus doux
+ fonduIdle:.3,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, donc calé sur la durée du freinage (≈0,3 s)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -427,6 +427,8 @@ PERSO.update=function(P,dt){
  if(vs>sc&&A.run)wantK='run';
  else if(vs>sm&&A.walk)wantK='walk';
  else if(vs>sm&&A.run)wantK='run';
+ // joystick lâché : l'Idle démarre TOUT DE SUITE, en même temps que le freinage du corps (avant : on attendait que la vitesse soit presque nulle, le corps se figeait d'abord, puis l'Idle arrivait)
+ if(P.tv===0&&A.idle)wantK='idle';
 
  if(wantK!==curK){
   // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) en se calant sur l'animation de marche/course la plus présente
