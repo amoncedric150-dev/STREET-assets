@@ -14,13 +14,14 @@ const CFG={
   'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch06_light.glb',
   'Ch06_light.glb'],
  anims:{
-  idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Idle.fbx','Idle.fbx'],
+  idle:['./Idle.fbx?v=2','https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Idle.fbx'], // NOUVEAU Idle : le fichier Idle.fbx posé à côté d'index.html passe en premier ; l'ancien sur R2 ne sert plus qu'en secours
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
  hauteur:2.2,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
+ contactSol:.005,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,5 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.22,            // durée du fondu entre deux animations (secondes)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -29,6 +30,7 @@ const CFG={
  ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
  doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
+ diagPieds:true,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -51,7 +53,7 @@ function getGLTF(){
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
 function essayer(loader,noms,onok,onfail){
  const bases=[(typeof R2!=='undefined'?R2:''),''];
- const urls=[];noms.forEach(n=>{if(/^https?:/.test(n))urls.push(n);else bases.forEach(d=>urls.push(d+n))});
+ const urls=[];noms.forEach(n=>{if(/^(https?:|\.\/|\/)/.test(n))urls.push(n);else bases.forEach(d=>urls.push(d+n))});
  const uniq=[...new Set(urls)];
  (function next(){
   const u=uniq.shift();
@@ -154,12 +156,12 @@ function installerSol(root){
  const lots=[];
  root.traverse(o=>{
   if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.skinIndex||!o.skeleton)return;
-  const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bs=o.skeleton.bones,idx=[];
+  const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,bs=o.skeleton.bones,idx=[],gs=[];
   const C=(at,i,k)=>k===0?at.getX(i):k===1?at.getY(i):k===2?at.getZ(i):at.getW(i); // getComponent n'existe pas dans three r147
   for(let i=0;i<si.count;i+=2){let best=0,bw=-1;
    for(let k=0;k<4;k++){const w=C(sw,i,k);if(w>bw){bw=w;best=C(si,i,k)}}
-   if(bw>.5&&pieds.has(bs[best]))idx.push(i)}
-  if(idx.length)lots.push({m:o,idx})});
+   if(bw>.5&&pieds.has(bs[best])){idx.push(i);gs.push(/left/i.test(bs[best].name)?1:0)}}
+  if(idx.length)lots.push({m:o,idx,gs})});
  if(!lots.length)return null;
  const v=new THREE.Vector3();
  return{bas(){ // hauteur monde du point le plus bas des pieds, pose actuelle
@@ -168,7 +170,14 @@ function installerSol(root){
    for(let j=0;j<idx.length;j++){v.fromBufferAttribute(pos,idx[j]);
     if(m.applyBoneTransform)m.applyBoneTransform(idx[j],v);else if(m.boneTransform)m.boneTransform(idx[j],v);
     v.applyMatrix4(m.matrixWorld);if(v.y<mn)mn=v.y}});
-  return mn}}}
+  return mn},
+  deux(){ // [point le plus bas du pied gauche, du pied droit] : sert à vérifier que les deux pieds touchent le sol en même temps
+  let a=1e9,b=1e9;
+  lots.forEach(({m,idx,gs})=>{const pos=m.geometry.attributes.position;
+   for(let j=0;j<idx.length;j++){v.fromBufferAttribute(pos,idx[j]);
+    if(m.applyBoneTransform)m.applyBoneTransform(idx[j],v);else if(m.boneTransform)m.boneTransform(idx[j],v);
+    v.applyMatrix4(m.matrixWorld);if(gs[j]){if(v.y<a)a=v.y}else if(v.y<b)b=v.y}});
+  return[a,b]}}}
 
 
 // ---------- ombre au sol = vraie silhouette du personnage (suit l'animation) ----------
@@ -262,7 +271,7 @@ function vitesseRacine(clip,src,hipsH){
  return(m>.4&&m<12)?m:null}
 
 // ---------- joueur ----------
-const PERSO={cfg:CFG,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
+const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 
 // On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
 function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
@@ -396,8 +405,9 @@ PERSO.update=function(P,dt){
  // recalage vertical : le point le plus bas des pieds touche toujours le sol (+1,5 cm pour ne pas s'enfoncer dans le goudron)
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
-  const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-.015,-.3,.3);
-  PERSO.model.position.y-=ecart*(1-Math.exp(-18*dt))}
+  const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-CFG.contactSol,-.3,.3);
+  PERSO.model.position.y-=ecart*(1-Math.exp(-18*dt))
+  if(CFG.diagPieds&&!PERSO._diag&&cur===A.idle&&want===A.idle&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
 window.PERSO=PERSO;

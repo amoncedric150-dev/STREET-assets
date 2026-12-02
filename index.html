@@ -47,7 +47,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="runtime.js"></script>
-<script src="perso.js?v=5"></script>
+<script src="perso.js?v=6"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -670,7 +670,7 @@ function buildMap(){
  ortho.left=-half;ortho.right=half;ortho.top=half;ortho.bottom=-half;ortho.near=.1;ortho.far=sy+30;ortho.updateProjectionMatrix();
  ortho.position.set(0,sy+10,0);ortho.up.set(0,0,-1);ortho.lookAt(0,0,0);ortho.updateMatrixWorld(true);
  const oc=new THREE.Color();r.getClearColor(oc);const oa=r.getClearAlpha(),ob=scene.background,of=scene.fog;
- const _aw=[];wrap.traverse(c=>{if(c.isMesh&&/^Auvent_/.test(c.name)&&c.visible){c.visible=false;_aw.push(c)}}); // auvents exclus de la carte de collision : on marche dessous
+ const _aw=[];scene.traverse(c=>{if(c.isMesh&&c.visible&&(/^Auvent_/.test(c.name)||c.userData.decal)){c.visible=false;_aw.push(c)}}); // auvents exclus de la carte de collision : on marche dessous · traits / marquages / décalques (userData.decal, +1,5 à +5,6 cm) exclus aussi : la hauteur du sol = le VRAI goudron ou le VRAI trottoir du modèle, jamais la peinture posée dessus
  ground.visible=false;skyDome.visible=false;const _fx=FX.visible;FX.visible=false;P.m.visible=false;npcGroup.visible=false;if(outerG)outerG.visible=false;if(houseG)houseG.visible=false;const sbv=selBox?selBox.visible:false;if(selBox)selBox.visible=false;scene.background=null;scene.fog=null;scene.overrideMaterial=hmat;
  r.setClearColor(0x000000,0);r.setRenderTarget(rt);r.render(scene,ortho);
  if(!BUF){BUF=new Uint8Array(NN*4);HH=new Float32Array(NN);HAS=new Uint8Array(NN);WALK=new Uint8Array(NN);SAFE=new Uint8Array(NN);TMP=new Uint8Array(NN);QQ=new Int32Array(NN)}
@@ -680,7 +680,10 @@ function buildMap(){
  const cell=S/N,H=HH,has=HAS,walk=WALK,bins={};walk.fill(0);const rg=sy+2;
  for(let k=0;k<NN;k++){if(BUF[k*4+3]===0){has[k]=0;H[k]=0;continue}has[k]=1;H[k]=((BUF[k*4]+BUF[k*4+1]/255)/255)*rg;const b=Math.round(H[k]/.75);bins[b]=(bins[b]||0)+1}
  let bb=0,bn=-1;for(const b in bins)if(bins[b]>bn){bn=bins[b];bb=+b}
- const g=bb*.75;
+ let g=bb*.75;
+ {const hb={};let hn=-1,hc=g;for(let k=0;k<NN;k++){if(!has[k])continue;const d=H[k]-g;if(d<-.4||d>.4)continue;const q=Math.round(H[k]*100);hb[q]=(hb[q]||0)+1}
+  for(const q in hb)if(hb[q]>hn){hn=hb[q];hc=q/100}
+  g=hc} // niveau de la rue = hauteur la plus fréquente, au centimètre (avant : palier de 75 cm)
  // Obstacles = volumes hauts ET épais (bâtiments, arbres). Tout ce qui est fin (feux, câbles, potences, murs invisibles) est ignoré,
  // les objets bas (voitures, bornes) sont traversables, et les trous de la carte sont marchables : les routes sont libres.
  const TALL=g+2,OB=TMP;let wc=0;
