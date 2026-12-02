@@ -24,7 +24,7 @@ const CFG={
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
- fonduIdle:.2,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
+ fonduIdle:.3,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -138,7 +138,7 @@ function lumiere(m){
      'vec3 plU=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);float plH=dot(normalize(normal),plU)*.5+.5;'+ // 1 = surface tournée vers le haut, 0 = vers le bas : la lumière modèle le corps au lieu de le teinter d'un bloc
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
-     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb+vec3(max(0.0,.12-plL))*.8*uPLift;'+ // les habits très sombres ne sont relevés que quand il fait sombre (jamais en plein jour)
+     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb+vec3(max(0.0,.03-plL))*.5*uPLift;'+ // les habits très sombres ne sont relevés que quand il fait sombre (jamais en plein jour)
      'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.4);'+ // lumière de lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
      'totalEmissiveRadiance+=plB*(plC*pll*uLampOn*(.2+.8*plH)*.7+uPAmb*(.6+.4*plH));')
   }catch(e){warn('lumière',e)}};
@@ -416,7 +416,7 @@ PERSO.update=function(P,dt){
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0,keys=Object.keys(A);
  // le jeu lisse déjà l'accélération et le freinage (inertie) : l'animation suit donc la VRAIE vitesse du corps, sans retard au freinage (sinon les jambes continuent de courir alors que le corps ralentit = pieds qui glissent)
- if(PERSO.vs===undefined||v<PERSO.vs)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,14*dt);
+ if(PERSO.vs===undefined)PERSO.vs=v;else PERSO.vs+=(v-PERSO.vs)*Math.min(1,(v<PERSO.vs?7:14)*dt); // montée vive, descente plus douce : la course / marche continue un court instant pendant que l'Idle se fond (au lieu de se figer d'un coup)
  const vs=PERSO.vs;
  if(!PERSO.pw){PERSO.pw={};PERSO.curK=keys.find(k=>A[k]===PERSO.cur)||keys[0]}
  const PW=PERSO.pw;keys.forEach(k=>{if(PW[k]===undefined)PW[k]=k===PERSO.curK?1:0});

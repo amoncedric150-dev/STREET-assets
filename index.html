@@ -1828,7 +1828,7 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
    tv=(m>.9?6:(1.5+m*2.5))*INTERIORS.api.k;MV.dx=mx;MV.dz=mz;
    P.face=turnTo(P.face,Math.atan2(mx,mz),10*dt)}
   // inertie : la vitesse monte et descend en douceur (plus d'arrêt net : le corps ralentit pendant que l'animation passe course → marche → idle, donc les pieds ne glissent pas)
-  MV.v+=(tv-MV.v)*(1-Math.exp(-(tv>MV.v?8:24)*dt));if(tv===0&&MV.v<.3)MV.v=0;
+  MV.v+=(tv-MV.v)*(1-Math.exp(-(tv>MV.v?8:16)*dt));if(tv===0&&MV.v<.3)MV.v=0;
   P.spd=MV.v;P.tv=tv; // P.tv = vitesse voulue (0 = joystick lâché) : perso.js lance l'Idle dès ce moment
   if(MV.v>0){const sx=MV.dx*MV.v*dt,sz=MV.dz*MV.v*dt;if(canStand(P.x+sx,P.z))P.x+=sx;if(canStand(P.x,P.z+sz))P.z+=sz}
   P.y+=(groundAt(P.x,P.z)-P.y)*Math.min(1,12*dt);
