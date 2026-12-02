@@ -139,9 +139,11 @@ function lumiere(m){
      'vec3 plU=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);float plH=dot(normalize(normal),plU)*.5+.5;'+ // 1 = surface tournée vers le haut, 0 = vers le bas : la lumière modèle le corps au lieu de le teinter d'un bloc
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
-     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb+vec3(max(0.0,.03-plL))*.5*uPLift;'+ // les habits très sombres ne sont relevés que quand il fait sombre (jamais en plein jour)
+     'float plL=dot(diffuseColor.rgb,vec3(.299,.587,.114));vec3 plB=diffuseColor.rgb;'+ // les habits très sombres ne sont relevés que quand il fait sombre (jamais en plein jour)
      'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.4);'+ // lumière de lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
-     'totalEmissiveRadiance+=plB*(plC*pll*uLampOn*(.2+.8*plH)*.7+uPAmb*(.6+.4*plH));')
+     'totalEmissiveRadiance+=plB*(plC*pll*uLampOn*(.2+.8*plH)*.7+uPAmb*(.6+.4*plH));'+
+     // NUIT : lumière de remplissage douce qui fait ressortir la texture des habits et de la peau (plis, relief du normal map) comme en plein jour, sans les faire briller ni les griser : les tons sombres sont éclaircis en gardant leurs détails, les clairs (t-shirt) à peine touchés, rien à midi (uPLift = 0)
+     'vec3 plF=pow(max(diffuseColor.rgb,vec3(.0001)),vec3(.7));totalEmissiveRadiance+=plF*vec3(.28,.30,.36)*uPLift*(.35+.9*plH*plH)*(1.0-.7*smoothstep(.2,.7,plL));')
   }catch(e){warn('lumière',e)}};
  m.customProgramCacheKey=()=>'persoLum'+(rouge?'R':'');
  m.needsUpdate=true}
@@ -457,7 +459,7 @@ PERSO.update=function(P,dt){
    PERSO._ph=ph;
    wantK=fini?'idle':curK}
   else wantK='idle'
-  // dernier appui de pied atteint : le corps s'arrête LÀ (plus de glissement) et les pieds restent où ils se sont posés (voir plus bas)
+  // dernier appui de pied atteint : le corps s'arrête LÀ (plus de glissement) ; les pieds, eux, rejoignent naturellement leur position Idle (aucun pied n'est bloqué)
   if(wantK==='idle'&&!PERSO._hold&&PW.idle<.95){PERSO._hold=true;try{if(typeof MV!=='undefined')MV.v=0}catch(e){}}}
  else{PERSO._att=undefined;PERSO._hold=false}
 
@@ -485,21 +487,15 @@ PERSO.update=function(P,dt){
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
- // 3) pieds plantés (IK) : joystick lâché → le pied qui vient de se poser reste EXACTEMENT là où il est (le corps ne se décale plus) ;
- //    l'autre pied suit l'animation Idle en douceur et se plante à son tour quand l'Idle domine. Relâché en douceur dès qu'on repart.
+ // 3) pieds plantés à l'arrêt (IK) : seulement UNE FOIS l'Idle installé (les pieds ont alors rejoint naturellement leur position Idle, en suivant le fondu) ; relâché en douceur dès qu'on repart
  try{if(CFG.pinPieds){
   const wi=A.idle?A.idle.getEffectiveWeight():0;
-  P.m.updateMatrixWorld(true);
-  if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
-  const J=PERSO.legs;
-  if(J){
-   if(PERSO._hold&&!PERSO._pin){planter(J,P);J.forEach(L=>{L.on=false;L.foot.getWorldPosition(_jc);L._y=_jc.y});J[J[0]._y<=J[1]._y?0:1].on=true;PERSO._pin=true;PERSO._pw=1}
-   else if(!PERSO._hold&&!PERSO._pin&&wi>.95){planter(J,P);J.forEach(L=>{L.on=true});PERSO._pin=true;PERSO._pw=1}
-   if(PERSO._pin&&wi>.95){const R=J.filter(L=>!L.on);if(R.length){planter(R,P);R.forEach(L=>{L.on=true})}}
-   const pw=PERSO._pw||0,cible=PERSO._hold?1:THREE.MathUtils.smoothstep(wi,.5,1);
-   PERSO._pw=pw+(cible-pw)*Math.min(1,(cible>pw?20:6)*dt);
-   if(!PERSO._hold&&wi<.5&&PERSO._pw<.01)PERSO._pin=false;
-   if(PERSO._pin&&PERSO._pw>.001){J.forEach(L=>{if(L.on)jambe(L,PERSO._pw,P)});P.m.updateMatrixWorld(true)}}}}catch(e){warn('pieds plantés',e)}
+  if(wi<.5)PERSO._pin=false;
+  else{P.m.updateMatrixWorld(true);
+   if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
+   const J=PERSO.legs;
+   if(J){if(!PERSO._pin&&wi>.95){J.forEach(L=>{L.on=true});planter(J,P);PERSO._pin=true}
+    if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);J.forEach(L=>jambe(L,w,P));P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
