@@ -502,9 +502,15 @@ PERSO.update=function(P,dt){
  const seuilC=(VA.walk&&VA.run)?Math.min(3.0,Math.sqrt(vW*1.7*vR*.55)):CFG.seuilCourse; // passe en course là où marche et course patinent le moins (jamais au-delà de 3 m/s : au-dessus, la marche serait trop accélérée)
  const sc=curK==='run'?seuilC-.4:seuilC,sm=(curK==='walk'||curK==='run')?CFG.seuilMarche-.1:CFG.seuilMarche;
  let wantK=A.idle?'idle':curK;
+ if(P.run!==undefined){ // le jeu gère un bouton « Course » : joystick seul = marche, bouton actif = course (plus de passage en course selon la force du joystick)
+  if(vs>sm){const vm=(P.vWalkMax||2.2)+.6; // en freinant après une course (bouton coupé), on reste en course tant que le corps va plus vite qu'une marche
+   if((P.run||(curK==='run'&&vs>vm))&&A.run)wantK='run';
+   else if(A.walk)wantK='walk';
+   else if(A.run)wantK='run'}}
+ else{
  if(vs>sc&&A.run)wantK='run';
  else if(vs>sm&&A.walk)wantK='walk';
- else if(vs>sm&&A.run)wantK='run';
+ else if(vs>sm&&A.run)wantK='run'}
  // joystick lâché : l'Idle démarre TOUT DE SUITE, en même temps que le freinage du corps (avant : on attendait que la vitesse soit presque nulle, le corps se figeait d'abord, puis l'Idle arrivait)
  if(P.tv===0&&A.idle){
   // joystick lâché en pleine foulée : la foulée en cours va jusqu'au prochain appui de pied (max CFG.attenteFoulee), puis l'Idle se fond
