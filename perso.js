@@ -24,6 +24,7 @@ const CFG={
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
+ attenteFoulee:.25,    // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
  fonduIdle:.3,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -265,6 +266,19 @@ function mesurerVitesse(clip,root,holder,bones){
  const m=vit.length?vit[Math.floor(vit.length/2)]:NaN;
  return(m>.4&&m<9)?m:null}
 
+// ---------- appuis de pied : phases (0..1) du cycle où un pied touche le sol (sert à ne pas couper une foulée en plein milieu) ----------
+function phasesContact(clip,root,holder,bones){
+ const fl=bones.find(b=>cle(b.name).toLowerCase()==='leftfoot'),fr=bones.find(b=>cle(b.name).toLowerCase()==='rightfoot');
+ if(!fl||!fr||!(clip.duration>0.2))return null;
+ const tmp=new THREE.AnimationMixer(root),act=tmp.clipAction(clip);act.play();
+ const N=48,v=new THREE.Vector3(),Y=[[],[]];
+ for(let i=0;i<N;i++){tmp.setTime(clip.duration*i/N);holder.updateMatrixWorld(true);[fl,fr].forEach((b,j)=>{b.getWorldPosition(v);holder.worldToLocal(v);Y[j].push(v.y)})}
+ tmp.stopAllAction();tmp.uncacheRoot(root);
+ const ph=[];
+ for(let j=0;j<2;j++){const mean=Y[j].reduce((a,b)=>a+b,0)/N;
+  for(let i=0;i<N;i++){const a=Y[j][(i+N-1)%N],b=Y[j][i],c=Y[j][(i+1)%N];if(b<=a&&b<c&&b<mean)ph.push(i/N)}}
+ return ph.length?ph.sort((a,b)=>a-b):null}
+
 // ---------- vitesse réelle d'une animation = déplacement de la hanche dans le fichier FBX d'origine, ramené à la taille du personnage ----------
 // (c'est la mesure la plus fiable : en course, les pieds décollent du sol, donc mesurer leur vitesse d'appui sous-estime la vitesse)
 function vitesseRacine(clip,src,hipsH){
@@ -384,6 +398,7 @@ PERSO.initPlayer=function(P){
   const ajouter=(k,clip,src)=>{if(!clip)return;
    const rc=retarget(clip,bones,k,src,root,REST);
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
+   if(k==='walk'||k==='run'){try{PERSO.cont=PERSO.cont||{};PERSO.cont[k]=phasesContact(rc,root,holder,bones)}catch(e){warn('appuis de pied',e)}}
    const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(0);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
@@ -430,7 +445,19 @@ PERSO.update=function(P,dt){
  else if(vs>sm&&A.walk)wantK='walk';
  else if(vs>sm&&A.run)wantK='run';
  // joystick lâché : l'Idle démarre TOUT DE SUITE, en même temps que le freinage du corps (avant : on attendait que la vitesse soit presque nulle, le corps se figeait d'abord, puis l'Idle arrivait)
- if(P.tv===0&&A.idle)wantK='idle';
+ if(P.tv===0&&A.idle){
+  // joystick lâché en pleine foulée : la foulée en cours va jusqu'au prochain appui de pied (max CFG.attenteFoulee), puis l'Idle se fond
+  const a=A[curK],cs=PERSO.cont&&PERSO.cont[curK];
+  if(a&&cs&&(curK==='walk'||curK==='run')&&PW[curK]>.9&&vs>.5){
+   const ph=a.time/a.getClip().duration;
+   if(PERSO._att===undefined){PERSO._att=0;PERSO._ph=ph}
+   PERSO._att+=dt;
+   let fini=PERSO._att>CFG.attenteFoulee;const p0=PERSO._ph;
+   if(!fini)cs.forEach(c=>{if(p0<=ph?(c>p0&&c<=ph):(c>p0||c<=ph))fini=true});
+   PERSO._ph=ph;
+   wantK=fini?'idle':curK}
+  else wantK='idle'}
+ else PERSO._att=undefined;
 
  if(wantK!==curK){
   // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) en se calant sur l'animation de marche/course la plus présente
