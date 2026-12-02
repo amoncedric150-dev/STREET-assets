@@ -24,8 +24,8 @@ const CFG={
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
- attenteFoulee:.25,    // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
- fonduIdle:.3,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
+ attenteFoulee:.4,     // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
+ fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
@@ -456,8 +456,10 @@ PERSO.update=function(P,dt){
    if(!fini)cs.forEach(c=>{if(p0<=ph?(c>p0&&c<=ph):(c>p0||c<=ph))fini=true});
    PERSO._ph=ph;
    wantK=fini?'idle':curK}
-  else wantK='idle'}
- else PERSO._att=undefined;
+  else wantK='idle'
+  // dernier appui de pied atteint : le corps s'arrête LÀ (plus de glissement) et les pieds restent où ils se sont posés (voir plus bas)
+  if(wantK==='idle'&&!PERSO._hold&&PW.idle<.95){PERSO._hold=true;try{if(typeof MV!=='undefined')MV.v=0}catch(e){}}}
+ else{PERSO._att=undefined;PERSO._hold=false}
 
  if(wantK!==curK){
   // marche ↔ course : on garde la même phase du pas (pied gauche/droit au bon endroit) en se calant sur l'animation de marche/course la plus présente
@@ -483,15 +485,21 @@ PERSO.update=function(P,dt){
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
- // 3) pieds plantés à l'arrêt (IK) : actif tant que l'Idle domine, relâché en douceur dès qu'on repart
+ // 3) pieds plantés (IK) : joystick lâché → le pied qui vient de se poser reste EXACTEMENT là où il est (le corps ne se décale plus) ;
+ //    l'autre pied suit l'animation Idle en douceur et se plante à son tour quand l'Idle domine. Relâché en douceur dès qu'on repart.
  try{if(CFG.pinPieds){
   const wi=A.idle?A.idle.getEffectiveWeight():0;
-  if(wi<.5)PERSO._pin=false;
-  else{P.m.updateMatrixWorld(true);
-   if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
-   const J=PERSO.legs;
-   if(J){if(!PERSO._pin&&wi>.95){planter(J,P);PERSO._pin=true}
-    if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);J.forEach(L=>jambe(L,w,P));P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
+  P.m.updateMatrixWorld(true);
+  if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
+  const J=PERSO.legs;
+  if(J){
+   if(PERSO._hold&&!PERSO._pin){planter(J,P);J.forEach(L=>{L.on=false;L.foot.getWorldPosition(_jc);L._y=_jc.y});J[J[0]._y<=J[1]._y?0:1].on=true;PERSO._pin=true;PERSO._pw=1}
+   else if(!PERSO._hold&&!PERSO._pin&&wi>.95){planter(J,P);J.forEach(L=>{L.on=true});PERSO._pin=true;PERSO._pw=1}
+   if(PERSO._pin&&wi>.95){const R=J.filter(L=>!L.on);if(R.length){planter(R,P);R.forEach(L=>{L.on=true})}}
+   const pw=PERSO._pw||0,cible=PERSO._hold?1:THREE.MathUtils.smoothstep(wi,.5,1);
+   PERSO._pw=pw+(cible-pw)*Math.min(1,(cible>pw?20:6)*dt);
+   if(!PERSO._hold&&wi<.5&&PERSO._pw<.01)PERSO._pin=false;
+   if(PERSO._pin&&PERSO._pw>.001){J.forEach(L=>{if(L.on)jambe(L,PERSO._pw,P)});P.m.updateMatrixWorld(true)}}}}catch(e){warn('pieds plantés',e)}
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
  try{if(CFG.ambiance>0&&typeof hemi!=='undefined'&&typeof sun!=='undefined'){
