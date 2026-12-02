@@ -517,10 +517,16 @@ PERSO.update=function(P,dt){
  // on remonte vite si un pied s'enfonce dans le sol, mais on ne redescend que lentement, ce qui garde le rebond naturel de la course.
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
-  const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-CFG.contactSol,-.3,.3);
   const wiV=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,.8):0;
-  const arret=(wantK==='idle'); // joystick lâché : le corps redescend tout de suite pour que les pieds touchent le sol (avant : il restait « en l'air » le temps que l'Idle prenne la main)
-  const r0=(arret?16:3)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
+  // hauteur du point le plus bas des pieds, mesurée SANS la correction en cours (pose seule)
+  const bNow=S.bas()-P.m.position.y-PERSO.model.position.y;
+  // en course / marche : on retient le point le plus bas des 0,6 dernières secondes = le moment où le pied touche le sol à chaque foulée ; le corps est calé là-dessus, donc le pied d'appui touche le goudron exactement comme à l'Idle (avant : le corps ne redescendait que lentement et le pied restait en l'air)
+  PERSO._tt=(PERSO._tt||0)+dt;const H=PERSO._hist||(PERSO._hist=[]);H.push([PERSO._tt,bNow]);while(H.length>1&&PERSO._tt-H[0][0]>.6)H.shift();
+  let bm=bNow;for(let i=0;i<H.length;i++)if(H[i][1]<bm)bm=H[i][1];
+  const bUse=bNow+(bm-bNow)*(1-wiV); // à l'Idle : suivi immédiat
+  const ecart=THREE.MathUtils.clamp(bUse+PERSO.model.position.y-CFG.contactSol,-.3,.3);
+  const arret=(wantK==='idle');
+  const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
   PERSO.model.position.y-=ecart*(1-Math.exp(-r*dt));
   if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
