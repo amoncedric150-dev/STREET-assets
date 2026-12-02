@@ -14,7 +14,7 @@ const CFG={
   'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch06_light.glb',
   'Ch06_light.glb'],
  anims:{
-  idle:['./Idle.fbx?v=2','https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Idle.fbx'], // NOUVEAU Idle : le fichier Idle.fbx posé à côté d'index.html passe en premier ; l'ancien sur R2 ne sert plus qu'en secours
+  idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
@@ -22,8 +22,6 @@ const CFG={
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
- fonduArret:.35,       // durée (s) du fondu marche → arrêt (avant : 0,12 s, trop brusque)
- fonduArretCourse:.5,  // durée (s) du fondu course → arrêt
  fondu:.22,            // durée du fondu entre deux animations (secondes)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -383,7 +381,7 @@ PERSO.update=function(P,dt){
   const ph=(cur&&cur!==A.idle&&want!==A.idle)?cur.time/cur.getClip().duration:null;
   want.reset().play();
   if(ph!==null)want.time=ph*want.getClip().duration;
-  if(cur)cur.crossFadeTo(want,want===A.idle?(cur===A.run?CFG.fonduArretCourse:CFG.fonduArret):CFG.fondu,false);
+  if(cur)cur.crossFadeTo(want,want===A.idle?.12:CFG.fondu,false);
   PERSO.cur=want;PERSO._snap=.7;PERSO._diag=0;PERSO._dn=0} // changement d'animation : recalage rapide pendant 0,7 s, et le contrôle des pieds se relance
  PERSO._snap=Math.max(0,(PERSO._snap||0)-dt);
  const vite=want===A.idle||PERSO._snap>0; // à l'arrêt (ou juste après un changement) : le sol et la posture sont suivis sans retard
