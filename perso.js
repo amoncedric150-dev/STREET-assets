@@ -18,7 +18,7 @@ const CFG={
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx','Walking.fbx'],
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- hauteur:2.8,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ hauteur:3.5,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
@@ -32,7 +32,7 @@ const CFG={
  ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  diagPieds:true,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
  pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
- habitsRouge:true,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
+ habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
