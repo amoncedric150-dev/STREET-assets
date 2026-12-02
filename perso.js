@@ -382,7 +382,9 @@ PERSO.update=function(P,dt){
   want.reset().play();
   if(ph!==null)want.time=ph*want.getClip().duration;
   if(cur)cur.crossFadeTo(want,want===A.idle?.12:CFG.fondu,false);
-  PERSO.cur=want}
+  PERSO.cur=want;PERSO._snap=.7;PERSO._diag=0;PERSO._dn=0} // changement d'animation : recalage rapide pendant 0,7 s, et le contrôle des pieds se relance
+ PERSO._snap=Math.max(0,(PERSO._snap||0)-dt);
+ const vite=want===A.idle||PERSO._snap>0; // à l'arrêt (ou juste après un changement) : le sol et la posture sont suivis sans retard
  // la cadence des pas suit la vitesse réelle : pas de « patinage », et plus d'accélération exagérée en marche
  let ts=1;
  if(want===A.walk)ts=THREE.MathUtils.clamp(vs/vW,.5,1.8);
@@ -393,7 +395,7 @@ PERSO.update=function(P,dt){
  try{
   PERSO.holder.quaternion.identity();P.m.updateMatrixWorld(true); // pose brute de l'animation
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
-  posture(k,dt);   // 1) tout le corps à la verticale (penchement fixe)
+  posture(k,vite?dt*5:dt);   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
  try{PUNI.uPPos.value.set(P.x,P.y,P.z)}catch(e){}
  // ambiance : suit la vraie lumière du jeu (hémisphère + soleil/lune), donc le jour et la nuit se voient sur le personnage
@@ -406,7 +408,7 @@ PERSO.update=function(P,dt){
  const S=PERSO.sol;
  if(S){P.m.updateMatrixWorld(true);
   const ecart=THREE.MathUtils.clamp(S.bas()-P.m.position.y-CFG.contactSol,-.3,.3);
-  PERSO.model.position.y-=ecart*(1-Math.exp(-18*dt))
+  PERSO.model.position.y-=ecart*(vite?1:1-Math.exp(-18*dt))
   if(CFG.diagPieds&&!PERSO._diag&&cur===A.idle&&want===A.idle&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
