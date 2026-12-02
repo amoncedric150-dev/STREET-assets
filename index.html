@@ -89,7 +89,7 @@ const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR
 const sunFill=new THREE.DirectionalLight(0xfff0d8,0);sunFill.position.copy(sun.position);sunFill.target=sun.target;scene.add(sunFill); // 2e lumière SANS ombre : elle porte la part du soleil qui n'est pas ombrée → l'ombre apparaît / disparaît en fondu au lieu de claquer
 let SHS=0,_ssI=-1,_ssB=0; // SHS = intensité des ombres (0 → 1)
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
+let SHADOWS=false&&!MODESUR&&!/sansombre/i.test(location.hash+location.search); /* TEST FPS : ombres coupées (le bouton « Ombres » les remet) ; pour les réactiver par défaut, remplace « false&& » par rien */ // ombres désactivées par défaut (laides + lourdes sur téléphone) : le bouton « Ombres » permet de les remettre
 function applyShadows(){sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
@@ -826,6 +826,7 @@ document.getElementById('be1').onclick=()=>setExpo(.85);document.getElementById(
 document.getElementById('bpz').onclick=e=>{TOD.paused=!TOD.paused;e.target.textContent=TOD.paused?'▶':'⏸'};
 document.getElementById('bnx').onclick=()=>{TOD.goal=((Math.floor(TOD.t/KD+1e-6)+1)*KD)%CYC;TOD.envKey=''};
 document.getElementById('bsh').textContent='Ombres : '+(SHADOWS?'oui':'non');
+if(!SHADOWS)applyShadows(); // ombres coupées dès le départ : plus de carte d'ombre ni d'ombre au sol
 document.getElementById('bsh').onclick=e=>{SHADOWS=!SHADOWS;e.target.textContent='Ombres : '+(SHADOWS?'oui':'non');applyShadows()};
 {const b=document.getElementById('bfx'),lab=()=>{b.textContent='Soleil : '+(SH_FIXED?'fixe':'mobile')};lab();b.onclick=()=>{SH_FIXED=!SH_FIXED;try{localStorage.setItem('ny_shfix',SH_FIXED?'1':'0')}catch(e){}SHC.dirty=true;lab()}} // fixe = ombres immobiles le jour · mobile = ombres qui suivent le soleil par petits pas
 
