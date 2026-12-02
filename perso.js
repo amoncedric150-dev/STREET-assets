@@ -301,7 +301,7 @@ function vitesseRacine(clip,src,hipsH){
  return(m>.4&&m<12)?m:null}
 
 // ---------- pieds plantés à l'arrêt : le pied reste EXACTEMENT là où il est posé, le corps joue l'animation, les jambes se plient pour suivre (IK à 2 os) ----------
-const _ja=new THREE.Vector3(),_jb=new THREE.Vector3(),_jc=new THREE.Vector3(),_jt=new THREE.Vector3(),_ju=new THREE.Vector3(),_jp=new THREE.Vector3(),_jk=new THREE.Vector3(),_jr=new THREE.Vector3(),_jq=new THREE.Quaternion(),_jq2=new THREE.Quaternion(),_jq3=new THREE.Quaternion();
+const _sr=new THREE.Vector3(),_sq=new THREE.Quaternion(),_ja=new THREE.Vector3(),_jb=new THREE.Vector3(),_jc=new THREE.Vector3(),_jt=new THREE.Vector3(),_ju=new THREE.Vector3(),_jp=new THREE.Vector3(),_jk=new THREE.Vector3(),_jr=new THREE.Vector3(),_jq=new THREE.Quaternion(),_jq2=new THREE.Quaternion(),_jq3=new THREE.Quaternion();
 function viser(bone,enfant,but){ // tourne l'os pour que la direction os → enfant pointe vers le point « but » (monde)
  bone.updateMatrixWorld(true);
  bone.getWorldPosition(_ja);enfant.getWorldPosition(_jb);
@@ -314,7 +314,7 @@ function viser(bone,enfant,but){ // tourne l'os pour que la direction os → enf
  bone.updateMatrixWorld(true)}
 function trouverJambes(root){
  const b={};root.traverse(o=>{if(o.isBone)b[cle(o.name).toLowerCase()]=o});
- const mk=c=>(b[c+'upleg']&&b[c+'leg']&&b[c+'foot'])?{up:b[c+'upleg'],leg:b[c+'leg'],foot:b[c+'foot'],pin:new THREE.Vector3(),pq:new THREE.Quaternion(),pinW:new THREE.Vector3(),pqW:new THREE.Quaternion(),stop:false,wst:0}:null;
+ const mk=c=>(b[c+'upleg']&&b[c+'leg']&&b[c+'foot'])?{up:b[c+'upleg'],leg:b[c+'leg'],foot:b[c+'foot'],pin:new THREE.Vector3(),pq:new THREE.Quaternion(),pinW:new THREE.Vector3(),pqW:new THREE.Quaternion(),p0:new THREE.Vector3(),q0:new THREE.Quaternion(),stop:false,wst:0,st:-1,done:false,gp:0,lift:0}:null;
  const L=mk('left'),R=mk('right');return(L&&R)?[L,R]:null}
 function planter(J,P){ // mémorise la place des pieds (repère du joueur)
  P.m.updateMatrixWorld(true);P.m.getWorldQuaternion(_jq2);_jq2.invert();
@@ -494,20 +494,33 @@ PERSO.update=function(P,dt){
   const rw=A.run?THREE.MathUtils.clamp(A.run.getEffectiveWeight(),0,1):0,k=CFG.redresse+(CFG.redresseCourse-CFG.redresse)*rw;
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
- // 2b) ARRÊT depuis la marche / course : dès que le corps s'arrête, le pied posé au sol RESTE exactement là où il est (plus de glissement pendant le fondu vers l'Idle) ; l'autre pied est planté à son tour dès qu'il touche le sol
+ // 2b) ARRÊT depuis la marche / course, en 3 temps, sans jamais glisser :
+ //  1. le pied posé reste planté là où il est (le corps s'arrête, le pied ne bouge plus) ; l'autre pied se plante dès qu'il touche le sol
+ //  2. quand l'Idle est presque installé, chaque pied FAIT UN PETIT PAS (soulevé, déplacé, reposé à plat) pour rejoindre sa place de repos : c'est un vrai pas, pas un glissement
+ //  3. les deux pieds sont à plat sur le sol, la posture Idle normale prend le relais
  try{if(CFG.pinPieds&&PERSO.sol){
   if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
   const J=PERSO.legs;
   if(J){P.m.updateMatrixWorld(true);
    const wi0=A.idle?A.idle.getEffectiveWeight():0;
-   const pinW=L=>{L.foot.getWorldPosition(L.pinW);L.foot.getWorldQuaternion(L.pqW);L.stop=true;L.wst=1};
+   const pinW=L=>{L.foot.getWorldPosition(L.pinW);L.foot.getWorldQuaternion(L.pqW);L.stop=true;L.wst=1;L.st=-1;L.done=false;L.gp=0;L.lift=0};
+   let gp=[0,0];
+   if(J.some(L=>L.stop)||PERSO._stopOn){const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol;gp=[Math.max(0,d[0]-y0),Math.max(0,d[1]-y0)]}
    if(PERSO._stopOn){
-    const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol,gp=[d[0]-y0,d[1]-y0];
     if(PERSO._stopInit){PERSO._stopInit=false;J.forEach(L=>{L.stop=false;L.wst=0});const i=gp[0]<=gp[1]?0:1;if(gp[i]<.05)pinW(J[i])}
-    else if(wi0>.5)J.forEach((L,i)=>{if(!L.stop&&gp[i]<.015)pinW(L)})}
-   J.forEach(L=>{if(!L.stop)return;
-    if(!PERSO._stopOn){L.wst-=dt/.2;if(L.wst<=0){L.stop=false;L.wst=0}}
-    if(L.stop)jambe(L,L.wst,P,0)});
+    else if(wi0>.5)J.forEach((L,i)=>{if(!L.stop&&gp[i]<.015)pinW(L)});
+    if(wi0>.85){ // l'Idle est presque là : un pied non encore posé est déjà à sa place de repos ; les pieds posés font leur pas, un à la fois
+     J.forEach(L=>{if(!L.stop){pinW(L);L.done=true}});
+     if(!J.some(L=>L.stop&&L.st>=0&&L.st<1)){const n=J.find(L=>L.stop&&!L.done);if(n){n.st=0;n.p0.copy(n.pinW);n.q0.copy(n.pqW)}}}}
+   J.forEach((L,i)=>{if(!L.stop)return;
+    if(!PERSO._stopOn){L.wst-=dt/.2;if(L.wst<=0){L.stop=false;L.wst=0;L.lift=0;return}}
+    else if(L.st>=0&&L.st<1){ // pas de repos en cours : vers la vraie place Idle (position actuelle du pied dans l'animation), avec un petit soulèvement
+     L.foot.getWorldPosition(_sr);L.foot.getWorldQuaternion(_sq);
+     L.st=Math.min(1,L.st+dt/.28);const e=L.st*L.st*(3-2*L.st);
+     L.pinW.set(L.p0.x+(_sr.x-L.p0.x)*e,0,L.p0.z+(_sr.z-L.p0.z)*e);L.pqW.copy(L.q0).slerp(_sq,e);L.lift=.05*Math.sin(Math.PI*e);
+     if(L.st>=1){L.done=true;L.pinW.copy(_sr);L.pqW.copy(_sq);L.lift=0}}
+    L.gp+=(Math.min(.08,gp[i])-L.gp)*(1-Math.exp(-10*dt)); // le pied est posé À PLAT : s'il flotte au-dessus du sol (comme sur ta capture : 5 cm), il descend
+    jambe(L,L.wst,P,L.gp-L.lift)});
    P.m.updateMatrixWorld(true)}}}catch(e){warn('pied d\'arrêt',e)}
  // 3) pieds plantés à l'arrêt (IK) : seulement UNE FOIS l'Idle installé (les pieds ont alors rejoint naturellement leur position Idle, en suivant le fondu) ; relâché en douceur dès qu'on repart
  try{if(CFG.pinPieds){
@@ -516,7 +529,7 @@ PERSO.update=function(P,dt){
   else{P.m.updateMatrixWorld(true);
    if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
    const J=PERSO.legs;
-   if(J){if(!PERSO._pin&&wi>.95){J.forEach(L=>{L.on=true});planter(J,P);PERSO._pin=true;PERSO._stopOn=false}
+   if(J){if(!PERSO._pin&&wi>.95&&!J.some(L=>L.stop&&!L.done)){J.forEach(L=>{L.on=true});planter(J,P);PERSO._pin=true;PERSO._stopOn=false}
     if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);
      let g=[0,0];try{if(PERSO.sol){const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol;g=[THREE.MathUtils.clamp(d[0]-y0,0,.03),THREE.MathUtils.clamp(d[1]-y0,0,.03)]}}catch(e){} // hauteur dont chaque pied flotte au-dessus du sol (au plus 3 cm)
      J.forEach((L,i)=>{if(!L.stop)jambe(L,w,P,g[i])});P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
