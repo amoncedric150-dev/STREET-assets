@@ -22,6 +22,8 @@ const CFG={
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ fonduArret:.35,       // durée (s) du fondu marche → arrêt (avant : 0,12 s, trop brusque)
+ fonduArretCourse:.5,  // durée (s) du fondu course → arrêt
  fondu:.22,            // durée du fondu entre deux animations (secondes)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -381,7 +383,7 @@ PERSO.update=function(P,dt){
   const ph=(cur&&cur!==A.idle&&want!==A.idle)?cur.time/cur.getClip().duration:null;
   want.reset().play();
   if(ph!==null)want.time=ph*want.getClip().duration;
-  if(cur)cur.crossFadeTo(want,want===A.idle?.12:CFG.fondu,false);
+  if(cur)cur.crossFadeTo(want,want===A.idle?(cur===A.run?CFG.fonduArretCourse:CFG.fonduArret):CFG.fondu,false);
   PERSO.cur=want;PERSO._snap=.7;PERSO._diag=0;PERSO._dn=0} // changement d'animation : recalage rapide pendant 0,7 s, et le contrôle des pieds se relance
  PERSO._snap=Math.max(0,(PERSO._snap||0)-dt);
  const vite=want===A.idle||PERSO._snap>0; // à l'arrêt (ou juste après un changement) : le sol et la posture sont suivis sans retard
