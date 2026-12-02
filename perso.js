@@ -29,6 +29,7 @@ const CFG={
  fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
+ cadenceMarche:1.15,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
  redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
  ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
@@ -376,6 +377,8 @@ function jambe(L,w,P,gap){
 
 // ---------- pied posé sur le sol en marche / course : on descend la cheville de « gap » mètres (IK à 2 os), le pied garde sa place horizontale ET son orientation ----------
 const _kq=new THREE.Quaternion();
+const _fwd=new THREE.Vector3(0,0,1),_kfq=new THREE.Quaternion(),_kf=new THREE.Vector3(),_ko=new THREE.Vector3();
+function majAvant(P){P.m.getWorldQuaternion(_kfq);_fwd.set(0,0,1).applyQuaternion(_kfq)} // avant du personnage dans le monde (le modèle regarde vers +Z, le jeu avance vers +Z du joueur)
 function collerPied(L,gap){
  const{up,leg,foot}=L;
  up.getWorldPosition(_ja);leg.getWorldPosition(_jb);foot.getWorldPosition(_jc);
@@ -385,9 +388,16 @@ function collerPied(L,gap){
  const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,l1+l2-1e-3);
  _ju.copy(_jt).sub(_ja).normalize();
  const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
- _jp.copy(_jb).sub(_ja);_jp.addScaledVector(_ju,-_jp.dot(_ju));      // le genou garde son sens de pliure
- if(_jp.lengthSq()<1e-8)return;
+ // sens de pliure du genou : celui de l'animation, mais JAMAIS vers l'arrière.
+ // (avant : sens déduit du décalage du genou par rapport au NOUVEL axe hanche→cheville ; à jambe presque tendue ce décalage est minuscule et faussé par l'inclinaison de l'axe → le genou partait de travers, parfois vers l'arrière)
+ _ko.copy(_jb).sub(_ja);_kf.copy(_jc).sub(_ja);_kf.divideScalar(_kf.length()||1);
+ _ko.addScaledVector(_kf,-_ko.dot(_kf));                        // vraie pliure du genou dans l'animation (par rapport à l'ANCIEN axe)
+ const pli=THREE.MathUtils.smoothstep(_ko.length()/(l1+l2),.004,.02); // 0 = jambe tendue (direction peu fiable) → 1 = genou nettement plié
+ _jp.copy(_fwd).addScaledVector(_ju,-_fwd.dot(_ju));            // l'avant du personnage, ramené perpendiculaire au nouvel axe
+ if(_jp.lengthSq()<1e-6)return;
  _jp.normalize();
+ if(pli>0){_ko.addScaledVector(_ju,-_ko.dot(_ju));             // pliure de l'animation, ramenée perpendiculaire au nouvel axe
+  if(_ko.lengthSq()>1e-10){_ko.normalize();if(_ko.dot(_jp)>0)_jp.lerp(_ko,pli).normalize()}} // jambe nettement pliée → on garde exactement le sens de l'animation ; jambe tendue → l'avant
  _jk.copy(_ja).addScaledVector(_ju,a).addScaledVector(_jp,h);
  viser(up,leg,_jk);
  _jt.copy(_ja).addScaledVector(_ju,d);
@@ -548,7 +558,7 @@ PERSO.update=function(P,dt){
   keys.forEach(k=>{const t=k===wantK?1:0,p=PW[k],d=dt/dur;PW[k]=t>p?Math.min(t,p+d):Math.max(t,p-d);const q=PW[k];E[k]=q*q*(3-2*q);som+=E[k]}); // courbe en S : départ et arrivée du fondu sans à-coup
   keys.forEach(k=>A[k].setEffectiveWeight(som>1e-5?E[k]/som:(k===wantK?1:0)))} // somme toujours = 1 (sinon three.js mélange avec la pose en T)
  // la cadence des pas suit la vitesse réelle de CHAQUE animation (même pendant un fondu) : pas de patinage, pas d'accélération exagérée
- if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,1.8);
+ if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,1.8)*CFG.cadenceMarche;
  if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  if(A.idle)A.idle.timeScale=1;
  PERSO.mixer.update(dt);
@@ -611,7 +621,7 @@ PERSO.update=function(P,dt){
     const J=PERSO.legs;
     if(J){const B=CFG.contactBande,y0=P.m.position.y+CFG.contactSol;
      const vouloir=h=>h>0?Math.min(h,.14)*(1-THREE.MathUtils.smoothstep(h,B[0],B[1])):Math.max(h,-.14); // + : pied à descendre · − : pied enfoncé, à remonter
-     P.m.updateMatrixWorld(true);
+     P.m.updateMatrixWorld(true);majAvant(P);
      let d=S.deux(),need=0; // J[0] = gauche, J[1] = droit, comme deux()
      J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(g>.002)need=Math.max(need,g-capaciteBas(L))});
      const dr0=PERSO._dr||0;PERSO._dr=dr0+(Math.min(.06,need)-dr0)*Math.min(1,14*dt); // descente du bassin lissée (pas de saccade)
