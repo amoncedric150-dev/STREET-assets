@@ -22,6 +22,7 @@ const CFG={
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
  attenteFoulee:.4,     // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
@@ -300,6 +301,30 @@ function vitesseRacine(clip,src,hipsH){
  const m=Math.hypot(dx,dz)/dur*(hipsH/hs);
  return(m>.4&&m<12)?m:null}
 
+// ---------- rebond vertical du corps (hanche) repris du fichier FBX ----------
+// Le retargeting ne garde que les rotations : la hanche restait donc à hauteur fixe (celle de l'Idle, debout). En course le vrai corps descend sur l'appui
+// (genoux fléchis) et remonte en l'air : sans ça, le pied d'appui ne touche jamais le sol. On reprend ici la courbe verticale de la hanche, ramenée à la taille du personnage.
+function courbeRebond(clip,src,hipsH){
+ if(!clip||!src||!(hipsH>0))return null;
+ const tr=clip.tracks.find(t=>/hips\.position$/i.test(t.name));
+ if(!tr||tr.times.length<4)return null;
+ const n=tr.times.length,v=tr.values;
+ let hb=null;src.traverse(o=>{if(o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
+ let hs=hb?hb.position.y:0,mean=0;
+ for(let i=0;i<n;i++)mean+=v[i*3+1];mean/=n;
+ if(!(hs>1))hs=mean;
+ if(!(hs>0))return null;
+ const sc=hipsH/hs,y=new Float32Array(n);let mn=1e9,mx=-1e9;
+ for(let i=0;i<n;i++){y[i]=(v[i*3+1]-mean)*sc;if(y[i]<mn)mn=y[i];if(y[i]>mx)mx=y[i]}
+ if(!(mx-mn<hipsH*.4))return null; // amplitude absurde (unités inattendues) : on ignore plutôt que de secouer le personnage
+ return{t:Float32Array.from(tr.times),y,n,pp:mx-mn}}
+function valRebond(c,t){ // hauteur (m) du corps à l'instant t du cycle (interpolation, temps bouclé)
+ const T=c.t,n=c.n,t0=T[0],L=T[n-1]-t0;let x=t;
+ if(L>0)x=(((t-t0)%L)+L)%L+t0;
+ let lo=0,hi=n-1;while(hi-lo>1){const m=(lo+hi)>>1;if(T[m]>x)hi=m;else lo=m}
+ const f=Math.min(1,Math.max(0,(x-T[lo])/Math.max(1e-6,T[hi]-T[lo])));
+ return c.y[lo]+(c.y[hi]-c.y[lo])*f}
+
 // ---------- pieds plantés à l'arrêt : le pied reste EXACTEMENT là où il est posé, le corps joue l'animation, les jambes se plient pour suivre (IK à 2 os) ----------
 const _sr=new THREE.Vector3(),_sq=new THREE.Quaternion(),_ja=new THREE.Vector3(),_jb=new THREE.Vector3(),_jc=new THREE.Vector3(),_jt=new THREE.Vector3(),_ju=new THREE.Vector3(),_jp=new THREE.Vector3(),_jk=new THREE.Vector3(),_jr=new THREE.Vector3(),_jq=new THREE.Quaternion(),_jq2=new THREE.Quaternion(),_jq3=new THREE.Quaternion();
 function viser(bone,enfant,but){ // tourne l'os pour que la direction os → enfant pointe vers le point « but » (monde)
@@ -405,6 +430,7 @@ PERSO.initPlayer=function(P){
   const ajouter=(k,clip,src)=>{if(!clip)return;
    const rc=retarget(clip,bones,k,src,root,REST);
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
+   if(k==='walk'||k==='run'){try{PERSO.bob=PERSO.bob||{};PERSO.bob[k]=courbeRebond(clip,src,PERSO.hipsH);log('rebond',k,PERSO.bob[k]?(PERSO.bob[k].pp*100).toFixed(1)+' cm':'aucun')}catch(e){warn('rebond',e)}}
    if(k==='walk'||k==='run'){try{PERSO.cont=PERSO.cont||{};PERSO.cont[k]=phasesContact(rc,root,holder,bones)}catch(e){warn('appuis de pied',e)}}
    const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(0);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
@@ -420,7 +446,7 @@ PERSO.initPlayer=function(P){
   return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
    .catch(e=>warn('animation',k,e.message))))
-   .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+')')});
+   .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
 };
@@ -519,15 +545,21 @@ PERSO.update=function(P,dt){
  if(S){P.m.updateMatrixWorld(true);
   const wiV=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,.8):0;
   // hauteur du point le plus bas des pieds, mesurée SANS la correction en cours (pose seule)
-  const bNow=S.bas()-P.m.position.y-PERSO.model.position.y;
+  if(PERSO.base===undefined)PERSO.base=PERSO.model.position.y; // niveau de base du modèle (sans rebond) ; la hauteur réelle = base + rebond
+  // rebond du corps : somme des courbes de marche / course selon leur poids du moment (l'Idle n'en a pas : pieds plantés)
+  let bob=0;
+  if(CFG.rebond>0&&PERSO.bob){['walk','run'].forEach(k=>{const c=PERSO.bob[k],a=A[k];if(c&&a){const w=a.getEffectiveWeight();if(w>.001)bob+=w*valRebond(c,a.time)}});bob*=CFG.rebond}
+  const bNow=S.bas()-P.m.position.y-PERSO.model.position.y+bob; // pose seule + rebond de ce moment (base à 0)
+  const ac=A[PERSO.curK],fen=(ac&&(PERSO.curK==='walk'||PERSO.curK==='run'))?THREE.MathUtils.clamp(ac.getClip().duration/Math.max(.2,ac.timeScale)*.6,.6,1.8):.6; // fenêtre = un pas complet au moins (marche lente : pas plus long)
   // en course / marche : on retient le point le plus bas des 0,6 dernières secondes = le moment où le pied touche le sol à chaque foulée ; le corps est calé là-dessus, donc le pied d'appui touche le goudron exactement comme à l'Idle (avant : le corps ne redescendait que lentement et le pied restait en l'air)
-  PERSO._tt=(PERSO._tt||0)+dt;const H=PERSO._hist||(PERSO._hist=[]);H.push([PERSO._tt,bNow]);while(H.length>1&&PERSO._tt-H[0][0]>.6)H.shift();
+  PERSO._tt=(PERSO._tt||0)+dt;const H=PERSO._hist||(PERSO._hist=[]);H.push([PERSO._tt,bNow]);while(H.length>1&&PERSO._tt-H[0][0]>fen)H.shift();
   let bm=bNow;for(let i=0;i<H.length;i++)if(H[i][1]<bm)bm=H[i][1];
   const bUse=bNow+(bm-bNow)*(1-wiV); // à l'Idle : suivi immédiat
-  const ecart=THREE.MathUtils.clamp(bUse+PERSO.model.position.y-CFG.contactSol,-.3,.3);
+  const ecart=THREE.MathUtils.clamp(bUse+PERSO.base-CFG.contactSol,-.3,.3);
   const arret=(wantK==='idle');
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
-  PERSO.model.position.y-=ecart*(1-Math.exp(-r*dt));
+  PERSO.base-=ecart*(1-Math.exp(-r*dt));
+  PERSO.model.position.y=PERSO.base+bob;
   if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
 };
 
