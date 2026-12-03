@@ -40,15 +40,9 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/DRACOLoader.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/meshopt_decoder.js"></script>
-<script src="builder.js"></script>
-<script src="materials.js"></script>
-<script src="furniture.js"></script>
-<script src="layout_apartment.js"></script>
-<script src="models.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
-<script src="runtime.js"></script>
-<script src="perso.js?v=21"></script>
+<script src="perso.js?v=22"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -624,6 +618,7 @@ function houseAt(x,z,m){const a=HGRID.get(Math.floor(x/HC)+','+Math.floor(z/HC))
 const HCOL=[0xe8dcc8,0xd9c7a6,0xc9d6dd,0xe4c9c0,0xb8c7a8,0xd8d0c0,0xcdb6a0,0xe9e4da,0xa9b9c9,0xd0a890];
 const ROOFC=[0x7a3b2e,0x5a4a42,0x3f4650,0x8a5a3a,0x4a3a36];
 function buildHouses(){
+ if(true){if(houseG){scene.remove(houseG);houseG=null}HOUSES=[];HGRID=new Map();return 0} // maisons générées : supprimées
  if(houseG){scene.remove(houseG);houseG.traverse(o=>{if(o.isMesh)o.geometry.dispose()})}
  houseG=new THREE.Group();HOUSES=[];HGRID=new Map();
  if(!LOTS.length||!MAP){return 0}
@@ -1888,10 +1883,10 @@ let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createEleme
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
 let RUN_ON=false;{const b=document.getElementById('brun');if(b){const set=v=>{RUN_ON=v;P.run=v;b.classList.toggle('on',v);b.textContent=v?'Course ✓':'Course'};b.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();set(!RUN_ON)});b.addEventListener('click',e=>e.preventDefault())}} // bouton Course : actif = le joystick fait courir, inactif = il fait marcher
 const MV={v:0,dx:0,dz:0}; // inertie du joueur
-const DIAG=true; // true : l'étiquette des images affiche le pire pic de chaque demi-seconde et sa cause (mets false quand c'est réglé)
+const DIAG=false; // true : l'étiquette des images affiche le pire pic de chaque demi-seconde et sa cause (mets false quand c'est réglé)
 let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
 (function loop(){requestAnimationFrame(loop);if(performance.now()/1000-tPrev<1/FPS_CAP-.004)return; // plafond d'images : 30 i/s (bouton « Images » pour passer à 60) — cadence régulière, moins de chauffe
- const now=performance.now()/1000,raw=now-tPrev,dt=Math.min(.05,raw);tPrev=now;if(DIAG&&raw<2)_mF=Math.max(_mF,raw);
+ const now=performance.now()/1000,raw=now-tPrev,dt=Math.min(.1,raw);tPrev=now;if(DIAG&&raw<2)_mF=Math.max(_mF,raw);
  if(MAP){
   const m=Math.min(1,Math.hypot(jx,jy));
   let tv=0; // vitesse voulue
