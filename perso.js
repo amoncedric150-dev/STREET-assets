@@ -359,12 +359,15 @@ function jambe(L,w,P,gap){
  const l1=_ja.distanceTo(_jb),l2=_jb.distanceTo(_jc);
  if(L.stop)_jt.copy(L.pinW);else{_jt.copy(L.pin);P.m.localToWorld(_jt)}_jt.y=_jc.y-(gap||0);     // la hauteur reste celle de l'animation, sauf un pied qui flotte (gap) : il est posé sur le sol
  _jt.sub(_jc).multiplyScalar(w).add(_jc);                       // w : 0 = pas de correction · 1 = pied planté
- const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,l1+l2-1e-3);
+ const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,(l1+l2)*.998);
  _ju.copy(_jt).sub(_ja).normalize();
  const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
  _jp.copy(_jb).sub(_ja);_jp.addScaledVector(_ju,-_jp.dot(_ju));    // le genou garde son sens de pliure
- if(_jp.lengthSq()<1e-8)return;
- _jp.normalize();
+ {majAvant(P);_ko.copy(_fwd).addScaledVector(_ju,-_fwd.dot(_ju));
+  const pl=THREE.MathUtils.smoothstep(_jp.length()/(l1+l2),.004,.02); // jambe tendue : sens du genou peu fiable → l'avant du personnage
+  if(_ko.lengthSq()>1e-8){_ko.normalize();if(_jp.lengthSq()>1e-12){_jp.normalize();if(_jp.dot(_ko)<0&&pl<1)_jp.copy(_ko);else _jp.lerp(_ko,1-pl)}else _jp.copy(_ko)}
+  if(_jp.lengthSq()<1e-8)return;
+  _jp.normalize()}
  _jk.copy(_ja).addScaledVector(_ju,a).addScaledVector(_jp,h);
  viser(up,leg,_jk);
  _jt.copy(_ja).addScaledVector(_ju,d);                           // cheville atteignable
@@ -383,21 +386,28 @@ function collerPied(L,gap){
  const{up,leg,foot}=L;
  up.getWorldPosition(_ja);leg.getWorldPosition(_jb);foot.getWorldPosition(_jc);
  foot.getWorldQuaternion(_kq); // orientation du pied (celle de l'animation) à rendre après
- const l1=_ja.distanceTo(_jb),l2=_jb.distanceTo(_jc);
+ const l1=_ja.distanceTo(_jb),l2=_jb.distanceTo(_jc),Lt=l1+l2,dOld=_ja.distanceTo(_jc);
  _jt.copy(_jc);_jt.y-=gap;
- const d=THREE.MathUtils.clamp(_jt.distanceTo(_ja),Math.abs(l1-l2)+1e-3,l1+l2-1e-3);
+ let d=_jt.distanceTo(_ja);
+ // jambe jamais tendue à fond : tout près de l'extension maximale, un millimètre de plus fait « claquer » le genou (la pliure varie à toute vitesse).
+ // On écrase donc en douceur la distance hanche → cheville avant la limite ; une jambe déjà tendue dans l'animation n'est pas touchée (pas de saut).
+ {const lim=Math.max(Lt*.994,dOld),s0=Math.min(lim-1e-4,Math.max(Lt*.95,dOld));
+  if(d>s0){const span=lim-s0;d=s0+span*(1-Math.exp(-(d-s0)/span))}
+  d=THREE.MathUtils.clamp(d,Math.abs(l1-l2)+1e-3,Lt-1e-3)}
  _ju.copy(_jt).sub(_ja).normalize();
  const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
- // sens de pliure du genou : celui de l'animation, mais JAMAIS vers l'arrière.
- // (avant : sens déduit du décalage du genou par rapport au NOUVEL axe hanche→cheville ; à jambe presque tendue ce décalage est minuscule et faussé par l'inclinaison de l'axe → le genou partait de travers, parfois vers l'arrière)
+ // sens de pliure du genou : toujours celui de l'animation (même plan de pliure → pas de saut), ramené perpendiculaire au nouvel axe.
+ // Jambe presque tendue, la direction de l'animation n'est plus fiable : on glisse CONTINÛMENT vers l'avant du personnage (jamais de bascule brusque, jamais vers l'arrière).
  _ko.copy(_jb).sub(_ja);_kf.copy(_jc).sub(_ja);_kf.divideScalar(_kf.length()||1);
  _ko.addScaledVector(_kf,-_ko.dot(_kf));                        // vraie pliure du genou dans l'animation (par rapport à l'ANCIEN axe)
- const pli=THREE.MathUtils.smoothstep(_ko.length()/(l1+l2),.004,.02); // 0 = jambe tendue (direction peu fiable) → 1 = genou nettement plié
+ const pli=THREE.MathUtils.smoothstep(_ko.length()/Lt,.004,.02); // 0 = jambe tendue (direction peu fiable) → 1 = genou nettement plié
  _jp.copy(_fwd).addScaledVector(_ju,-_fwd.dot(_ju));            // l'avant du personnage, ramené perpendiculaire au nouvel axe
  if(_jp.lengthSq()<1e-6)return;
  _jp.normalize();
- if(pli>0){_ko.addScaledVector(_ju,-_ko.dot(_ju));             // pliure de l'animation, ramenée perpendiculaire au nouvel axe
-  if(_ko.lengthSq()>1e-10){_ko.normalize();if(_ko.dot(_jp)>0)_jp.lerp(_ko,pli).normalize()}} // jambe nettement pliée → on garde exactement le sens de l'animation ; jambe tendue → l'avant
+ _ko.addScaledVector(_ju,-_ko.dot(_ju));
+ if(_ko.lengthSq()>1e-10){_ko.normalize();
+  const w=pli*THREE.MathUtils.smoothstep(_ko.dot(_jp),-.1,.45);   // progressif : plus le genou de l'animation regarde vers l'avant, plus on le suit
+  if(w>0){_jp.lerp(_ko,w);if(_jp.lengthSq()<1e-8)return;_jp.normalize()}}
  _jk.copy(_ja).addScaledVector(_ju,a).addScaledVector(_jp,h);
  viser(up,leg,_jk);
  _jt.copy(_ja).addScaledVector(_ju,d);
@@ -558,7 +568,7 @@ PERSO.update=function(P,dt){
   keys.forEach(k=>{const t=k===wantK?1:0,p=PW[k],d=dt/dur;PW[k]=t>p?Math.min(t,p+d):Math.max(t,p-d);const q=PW[k];E[k]=q*q*(3-2*q);som+=E[k]}); // courbe en S : départ et arrivée du fondu sans à-coup
   keys.forEach(k=>A[k].setEffectiveWeight(som>1e-5?E[k]/som:(k===wantK?1:0)))} // somme toujours = 1 (sinon three.js mélange avec la pose en T)
  // la cadence des pas suit la vitesse réelle de CHAQUE animation (même pendant un fondu) : pas de patinage, pas d'accélération exagérée
- if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,1.8)*CFG.cadenceMarche;
+ if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,2.4)*CFG.cadenceMarche;
  if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  if(A.idle)A.idle.timeScale=1;
  PERSO.mixer.update(dt);
@@ -626,7 +636,7 @@ PERSO.update=function(P,dt){
      J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(g>.002)need=Math.max(need,g-capaciteBas(L))});
      const dr0=PERSO._dr||0;PERSO._dr=dr0+(Math.min(.06,need)-dr0)*Math.min(1,14*dt); // descente du bassin lissée (pas de saccade)
      if(PERSO._dr>.002){PERSO.model.position.y-=PERSO._dr;P.m.updateMatrixWorld(true);d=S.deux()}
-     J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(Math.abs(g)>.002)collerPied(L,g)});
+     J.forEach((L,i)=>{const g=vouloir(d[i]-y0)*wk;if(Math.abs(g)>.0007)collerPied(L,g)});
      P.m.updateMatrixWorld(true);
      if(CFG.diagMarche&&wk>.9){const e=S.deux(),lo=Math.min(e[0],e[1])-y0,G=PERSO._dg||(PERSO._dg={t:0,n:0,s:0,mx:-1e9});G.t+=dt;G.n++;G.s+=lo;if(lo>G.mx)G.mx=lo;
       if(G.t>2){status('Marche : le pied le plus bas est à '+Math.round(G.s/G.n*1000)+' mm du sol en moyenne, pire moment '+Math.round(G.mx*1000)+' mm (0 = bien posé) · bassin −'+Math.round((PERSO._dr||0)*1000)+' mm',2500);PERSO._dg=null}}}}

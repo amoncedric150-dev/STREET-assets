@@ -1827,7 +1827,7 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
   let tv=0; // vitesse voulue
   if(m>0){const fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=Math.cos(yaw),rz=-Math.sin(yaw);
    let mx=fx*jy+rx*jx,mz=fz*jy+rz*jx;const l=Math.hypot(mx,mz)||1;mx/=l;mz/=l;
-   tv=(RUN_ON?3.6+m*2.4:1.5+m*.7)*INTERIORS.api.k;P.run=RUN_ON;P.vWalkMax=2.2; // marche : 1,5 → 2,2 m/s selon l'inclinaison du joystick · course : seulement si le bouton « Course » est actif (3,6 → 6 m/s)
+   tv=(RUN_ON?3.6+m*2.4:1.8+m*.8)*INTERIORS.api.k;P.run=RUN_ON;P.vWalkMax=2.6; // marche : 1,8 → 2,6 m/s (avant 1,5 → 2,2) selon l'inclinaison du joystick · course : seulement si le bouton « Course » est actif (3,6 → 6 m/s)
    MV.dx=mx;MV.dz=mz;
    P.face=turnTo(P.face,Math.atan2(mx,mz),10*dt)}
   // inertie : la vitesse monte et descend en douceur (plus d'arrêt net : le corps ralentit pendant que l'animation passe course → marche → idle, donc les pieds ne glissent pas)
