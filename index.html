@@ -48,7 +48,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="runtime.js"></script>
-<script src="perso.js?v=20"></script>
+<script src="perso.js?v=21"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -768,7 +768,7 @@ function updateNPC(n,dt){
  n.m.position.set(n.x,n.y,n.z);n.m.rotation.y=n.rot;const near=Math.hypot(n.x-P.x,n.z-P.z)<150;n.m.visible=near;if(near)animate(n.m,dt,n.spd)}
 
 // ===== Commandes : joystick (déplacement) + glisser (caméra) =====
-let jx=0,jy=0,jid=null,yaw=0,pitch=.28,camDist=5.5,wantDist=5.5,lastDrag=-9;
+let jx=0,jy=0,jid=null,yaw=0,pitch=.28,camDist=9,wantDist=9,lastDrag=-9;
 const joy=document.getElementById('joy'),knob=document.getElementById('knob'),JR=44;
 function joyMove(e){const b=joy.getBoundingClientRect();let dx=e.clientX-(b.left+b.width/2),dy=e.clientY-(b.top+b.height/2);
  const l=Math.hypot(dx,dy);if(l>JR){dx*=JR/l;dy*=JR/l}knob.style.transform='translate('+dx+'px,'+dy+'px)';
@@ -781,7 +781,7 @@ const el=r.domElement,ptrs=new Map();let pd=0;const clamp=(v,a,b)=>Math.min(b,Ma
 el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);pd=0});
 el.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)return;const dx=e.clientX-p[0],dy=e.clientY-p[1];p[0]=e.clientX;p[1]=e.clientY;lastDrag=performance.now()/1000;
  if(ptrs.size===1){yaw-=dx*.005;pitch=clamp(pitch+dy*.003,-.3,1.45)}
- else if(ptrs.size===2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);if(pd)wantDist=clamp(wantDist*pd/d,2.5,30);pd=d}});
+ else if(ptrs.size===2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);if(pd)wantDist=clamp(wantDist*pd/d,4,45);pd=d}});
 const cEnd=e=>{ptrs.delete(e.pointerId);pd=0};el.addEventListener('pointerup',cEnd);el.addEventListener('pointercancel',cEnd);
 document.addEventListener('gesturestart',e=>e.preventDefault());
 // ===== Inspecteur d'objets (toucher un objet : nom, matériau, taille ; masquer pour tester) =====
@@ -835,7 +835,7 @@ function updateCam(dt,now){
  const hx=P.x,hy=P.y+1.6*P.m.scale.x,hz=P.z;
  if((jx||jy)&&jy>-.3&&now-lastDrag>1.2)yaw=turnTo(yaw,P.face+Math.PI,1.3*dt); // se replace doucement derrière le personnage
  const cp=Math.cos(pitch),dx=Math.sin(yaw)*cp,dy=Math.sin(pitch),dz=Math.cos(yaw)*cp;
- let d=wantDist;for(let t=.6;t<=wantDist;t+=.4){if(INTERIORS.api.active?INTERIORS.api.camHit(hx+dx*t,hy+dy*t,hz+dz*t):topAt(hx+dx*t,hz+dz*t)>hy+dy*t-.25){d=Math.max(INTERIORS.api.active?INTERIORS.api.camMin:1.1,t-.5);break}}
+ const _bd=(window.BLD&&BLD.camDist)?BLD.camDist(hx,hy,hz,dx,dy,dz,wantDist):null;let d=_bd!==null?_bd:wantDist;if(_bd===null)for(let t=.6;t<=wantDist;t+=.4){if(INTERIORS.api.active?INTERIORS.api.camHit(hx+dx*t,hy+dy*t,hz+dz*t):topAt(hx+dx*t,hz+dz*t)>hy+dy*t-.25){d=Math.max(INTERIORS.api.active?INTERIORS.api.camMin:1.1,t-.5);break}}
  camDist+=(d-camDist)*Math.min(1,(d<camDist?14:3)*dt);
  cam.position.set(hx+dx*camDist,hy+dy*camDist,hz+dz*camDist);
  const gy=groundAt(cam.position.x,cam.position.z)+.3;if(cam.position.y<gy)cam.position.y=gy;
