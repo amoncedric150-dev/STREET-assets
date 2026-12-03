@@ -765,7 +765,7 @@ function updateNPC(n,dt){
 // ===== Commandes : joystick (déplacement) + glisser (caméra) =====
 // ===== Caméras : 2 profils (rue / lieu fermé) avec transition douce de l'un à l'autre =====
 const PH=(window.PERSO&&PERSO.cfg&&PERSO.cfg.hauteur)||3; // taille du joueur (le personnage fait 3 m, la caméra se règle dessus)
-const CAMP={street:{dist:2.2*PH,pitch:.36,tgt:.78*PH,look:.14*PH,min:3.5,max:22,fov:62},   // rue : 3e personne derrière et au-dessus, visée à l'épaule
+const CAMP={street:{dist:1.7*PH,pitch:.3,tgt:.78*PH,look:.14*PH,min:3.5,max:22,fov:62},   // rue : 3e personne derrière et au-dessus, visée à l'épaule
             indoor:{dist:1.1*PH,pitch:.5,tgt:.7*PH,look:.1*PH,min:1.6,max:5.5,fov:70}};      // lieu fermé : plus près, plus large (prêt pour les futurs intérieurs)
 let camMode='street',camK=0,camTrans=0;
 window.setCamMode=m=>{if(!CAMP[m]||m===camMode)return;camMode=m;camTrans=1.4;wantDist=CAMP[m].dist}; // à appeler en entrant / sortant d'un lieu : window.setCamMode('indoor') / ('street')
@@ -1936,6 +1936,20 @@ function pickBenchTiles(TL){ // tuiles à bancs : une tuile sur deux, en damier 
  const best=TL.filter(t=>(((t[0]+t[1])%2)+2)%2===0);
  BENCHDIAG+=' · tuiles à bancs (damier) : '+best.length+'/'+TL.length+' '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
  return new Set(best.map(t=>t[0]+','+t[1]))}
+function mergeByMaterial(grp){ // fusionne toutes les pièces du groupe en 1 seul objet par matériau (au lieu de dizaines de petits objets)
+ grp.updateMatrixWorld(true);const inv=new THREE.Matrix4().copy(grp.matrixWorld).invert(),bk=new Map(),list=[],v=new THREE.Vector3(),nv=new THREE.Vector3();
+ grp.traverse(c=>{if(c.isMesh&&c.geometry&&c.geometry.attributes.position)list.push(c)});if(!list.length)return;
+ for(const c of list){const g=c.geometry,pa=g.attributes.position,na=g.attributes.normal,ua=g.attributes.uv,ix=g.index,M=new THREE.Matrix4().copy(c.matrixWorld).premultiply(inv),N=new THREE.Matrix3().getNormalMatrix(M),multi=Array.isArray(c.material),mats=multi?c.material:[c.material];
+  const gs=multi&&g.groups.length?g.groups:[{start:0,count:ix?ix.count:pa.count,materialIndex:0}];
+  for(const gr of gs){const mat=mats[gr.materialIndex||0];if(!mat)continue;let b=bk.get(mat);if(!b){b={P:[],N:[],U:[]};bk.set(mat,b)}
+   const end=Math.min(gr.start+gr.count,ix?ix.count:pa.count);
+   for(let k=gr.start;k<end;k++){const i=ix?ix.getX(k):k;v.fromBufferAttribute(pa,i).applyMatrix4(M);b.P.push(v.x,v.y,v.z);
+    if(na){nv.fromBufferAttribute(na,i).applyMatrix3(N).normalize();b.N.push(nv.x,nv.y,nv.z)}else b.N.push(0,1,0);
+    if(ua)b.U.push(ua.getX(i),ua.getY(i));else b.U.push(0,0)}}}
+ for(const c of list)if(c.parent)c.parent.remove(c);
+ while(grp.children.length)grp.remove(grp.children[0]);
+ for(const[mat,b]of bk){if(!b.P.length)continue;const G=new THREE.BufferGeometry();G.setAttribute('position',new THREE.BufferAttribute(new Float32Array(b.P),3));G.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(b.N),3));G.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(b.U),2));
+  const me=new THREE.Mesh(G,mat);me.name='Banc_GLB';me.castShadow=false;me.userData.noLamp=true;me.userData.noCast=true;grp.add(me)}}
 function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dans le repère de la tuile d'origine, la tuile (miroir compris) les place
  if(!BENCHSET.has(i+','+j)||!BENCHCAND.length||!BENCHMOD||!BENCHGLB)return;
  const md=BENCHMOD,U=BENCH_U,hs=(n,a,b)=>{let h=Math.imul((n*2654435761)^(a*73856093)^(b*19349663),0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;return h>>>0};
@@ -1946,10 +1960,12 @@ function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dan
  for(const c of pick){const pv=BENCHGLB.clone(true);pv.position.set(-md.cx,-md.mn,-md.cz);pv.rotation.set(0,0,0);pv.scale.set(1,1,1); // centre-bas du banc = point de pose
   pv.traverse(n=>{if(n.isMesh){n.name='Banc_GLB';n.userData.noLamp=true;n.userData.noCast=true;n.castShadow=false}});
   const ob=new THREE.Group();ob.add(pv);ob.position.set(c.x,c.y-.01*U,c.z);ob.rotation.y=c.rot+md.ro;ob.scale.setScalar(md.k*U);grp.add(ob)}
+ try{mergeByMaterial(grp)}catch(e){console.warn('Bancs : fusion',e)}
  grp.traverse(n=>{n.updateMatrix();n.matrixAutoUpdate=false});
  tg.add(grp);BENCHPLACED+=pick.length}
-const PRELOAD=Promise.all([loadBenchModel(),loadLdnModel(),loadLampModels(),loadBinModels(),loadHydrantModels(),loadTrafficModels(),loadBollardModel(),(window.PERSO&&PERSO.pret)||Promise.resolve()]); // + le personnage : l'écran de chargement attend qu'il soit prêt (30 s max), il apparaît donc en même temps que la ville; // téléchargés EN PARALLÈLE de la ville (avant : on attendait la ville, puis eux)
-tryLoad([R2+'new_york_city.glb',base+'Models/new_york_city.glb'],g=>{window.__tDL=performance.now();bootSet('Construction de la ville…',.9);bootSet('Chargement des lampadaires…',.92);Promise.race([PRELOAD,new Promise(res=>setTimeout(res,30000))]).then(()=>requestAnimationFrame(()=>setTimeout(()=>{try{start(g.scene)}catch(err){bootHide();console.error(err);msg.style.opacity=1;msg.textContent='Erreur : '+err.message}},40)))},u=>{msg.textContent='Erreur de chargement : '+u;bootHide()},
+const BENCHP=loadBenchModel();
+const PRELOAD=Promise.all([BENCHP,loadLdnModel(),loadLampModels(),loadBinModels(),loadHydrantModels(),loadTrafficModels(),loadBollardModel(),(window.PERSO&&PERSO.pret)||Promise.resolve()]); // + le personnage : l'écran de chargement attend qu'il soit prêt (30 s max), il apparaît donc en même temps que la ville; // téléchargés EN PARALLÈLE de la ville (avant : on attendait la ville, puis eux)
+tryLoad([R2+'new_york_city.glb',base+'Models/new_york_city.glb'],g=>{window.__tDL=performance.now();bootSet('Construction de la ville…',.9);bootSet('Chargement des lampadaires…',.92);Promise.race([PRELOAD,new Promise(res=>setTimeout(res,30000))]).then(()=>Promise.race([BENCHP,new Promise(res=>setTimeout(res,2500))])).then(()=>requestAnimationFrame(()=>setTimeout(()=>{try{start(g.scene)}catch(err){bootHide();console.error(err);msg.style.opacity=1;msg.textContent='Erreur : '+err.message}},40)))},u=>{msg.textContent='Erreur de chargement : '+u;bootHide()},
  e=>{if(e.total){const p=Math.round(e.loaded/e.total*100);msg.textContent='Chargement New York '+p+'%';bootSet('Chargement de la ville… '+p+' %',p/100*.85)}});
 
 // ===== Système d'intérieurs (appartements) : branché sur le joueur P, la caméra et le chargeur GLB existants =====
