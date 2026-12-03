@@ -1760,7 +1760,74 @@ function start(o){
   const tg=new THREE.Group();tg.position.set(i*sz.x,0,j*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1);
   tg.add(roadOnlyTile(o,FL.hide));outerG.add(tg)}
  wrap.add(outerG);if(info){try{wrap.add(buildCaps(o,info,sz))}catch(e){console.warn('fermeture',e)}}
- scene.add(wrap);loadTags();const NWIN=autoWindows();buildMap();spawn();applyShadows();const LH=buildLights();
+ scene.add(wrap);loadTags();const NWIN=autoWindows();
+
+// ===== SKYSCRAPER : supprime 4 bâtiments + charge le GLB, TOUT pendant la construction =====
+(function(){
+const SKY_URL='https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/House/free_london_skyscraper-reduced-compressed.glb';
+const NB_DELETE=4;
+const TARGET_H=65;
+const FLOOR_RE=/ground|floor|sol|base.?plane|terrain|^plane/i;
+
+// 1. Supprimer les 4 bâtiments maintenant (TILEG est rempli, wrap est dans la scène)
+const s=wrap.scale.x,deleted=[];
+for(const t of TILEG){
+  if(!t.bld||!t.sl)continue;
+  const tx=t.g.position.x,tz=t.g.position.z,kx=t.g.scale.x,kz=t.g.scale.z;
+  for(let i=0;i<t.sl.length;i++){
+    if(deleted.length>=NB_DELETE)break;
+    const node=t.bld[i];if(!node||!node.visible)continue;
+    const wx=(tx+kx*t.sl[i].cx)*s,wz=(tz+kz*t.sl[i].cz)*s;
+    const d=Math.hypot(wx,wz); // distance depuis le centre (0,0)
+    if(d<15||d>120)continue;
+    node.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)[].concat(o.material).forEach(m=>m.dispose())});
+    if(node.parent)node.parent.remove(node);
+    t.bld[i]=null;
+    if(t.px){const q=i*16,a=t.px.instanceMatrix.array;a[q]=a[q+5]=a[q+10]=0;if(t.pb){t.pb[q]=t.pb[q+5]=t.pb[q+10]=0}t.px.instanceMatrix.needsUpdate=true}
+    if(t.bs&&t.bs[i]){t.bs[i]=0;t.nb=Math.max(0,t.nb-1)}
+    deleted.push({wx,wz});
+    console.log('[SKY] Bloc supprimé',wx.toFixed(1),wz.toFixed(1));
+  }
+  if(deleted.length>=NB_DELETE)break;
+}
+// Position cible = centre des blocs supprimés
+const cx=deleted.length?deleted.reduce((s,b)=>s+b.wx,0)/deleted.length:30;
+const cz=deleted.length?deleted.reduce((s,b)=>s+b.wz,0)/deleted.length:30;
+window._skyPos={cx,cz};
+console.log('[SKY]',deleted.length,'blocs supprimés, position',cx.toFixed(1),cz.toFixed(1));
+
+// 2. Charger le skyscraper EN PARALLÈLE (pendant que buildMap/spawn tournent)
+const ldr=new THREE.GLTFLoader();
+try{if(THREE.DRACOLoader){const d=new THREE.DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/');ldr.setDRACOLoader(d)}}catch(e){}
+try{if(window.MeshoptDecoder)ldr.setMeshoptDecoder(window.MeshoptDecoder)}catch(e){}
+ldr.load(SKY_URL,function(gltf){
+  const root=gltf.scene;
+  // Supprimer le sol du modèle
+  const toRm=[];root.traverse(o=>{if(o.isMesh&&FLOOR_RE.test(o.name||''))toRm.push(o)});
+  toRm.forEach(o=>{o.traverse(x=>{if(x.geometry)x.geometry.dispose();if(x.material)[].concat(x.material).forEach(m=>m.dispose())});if(o.parent)o.parent.remove(o)});
+  if(toRm.length)console.log('[SKY] Sol supprimé :',toRm.map(o=>o.name));
+  // Centrer + poser sur y=0
+  root.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(root),ctr=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());
+  root.position.x-=ctr.x;root.position.z-=ctr.z;root.position.y-=box.min.y;root.updateMatrixWorld(true);
+  // Echelle
+  const sc=TARGET_H/sz.y;root.scale.setScalar(sc);root.updateMatrixWorld(true);
+  // Poser à l'emplacement des blocs supprimés
+  const pos=window._skyPos||{cx:30,cz:30};
+  const gy=typeof groundAt==='function'?groundAt(pos.cx,pos.cz):0;
+  root.position.set(pos.cx,gy,pos.cz);
+  root.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});
+  scene.add(root);
+  // Placer le joueur devant
+  P.x=pos.cx;P.z=pos.cz+(sz.z*sc/2)+8;P.y=typeof groundAt==='function'?groundAt(P.x,P.z):0;P.face=Math.PI;
+  if(P.m)P.m.position.set(P.x,P.y,P.z);
+  console.log('[SKY] ✅ Skyscraper posé à',pos.cx.toFixed(1),pos.cz.toFixed(1));
+  window.SKY={root,cx:pos.cx,cz:pos.cz};
+},undefined,e=>console.error('[SKY] Erreur',e));
+})();
+// ===== FIN SKYSCRAPER =====
+
+buildMap();spawn();applyShadows();const LH=buildLights();
  msg.textContent=MAP.free?'Aucune zone marchable détectée : essaie Échelle − / +':'POUBELLES : '+NBIN+' posées (GLB '+(3-BINFB.length)+'/3'+(BINFB.length?', non chargés n°'+BINFB.join(','):'')+') · BOLLARDS : '+NBOL+' ['+BOLDIAG+'] · FEUX TRICOLORES : '+NTL+' ['+TLDIAG+'] · BOUCHES D\'INCENDIE : '+NHYD+' (GLB '+HYDGLB.filter(Boolean).length+'/2) — Joystick = marcher · glisse = caméra · 2 doigts = zoom caméra · arbres masqués : '+NT+' · objets supprimés : '+ND+' · invisibles retirés : '+NP+' · lampes : '+LAMPS.length+' ('+LH+') · fenêtres : '+NWIN+' · trottoirs : '+NS+' · goudron : '+NA+' · blocs : '+TL.length+' · auvents : '+NAW+' · lignes : '+NM+' · lampadaires GLB : '+NLP+'/'+LPOS.length+' (dont '+NFILL+' ajoutés) · poubelles : '+NBIN+' ['+BINDIAG+' · GLB chargés '+(3-BINFB.length)+'/3'+(BINFB.length?' · non chargés n°'+BINFB.join(','):'')+'] · bouches d\'incendie : '+NHYD+' ['+HYDDIAG+']';
  TILECULL=true;bootSet('Prêt !',1);const T_C0=performance.now();try{r.compile(scene,cam)}catch(e){}const T_C1=performance.now();
   msg.textContent+=' · ⏱ ville reçue à '+((window.__tDL||0)/1000).toFixed(1)+' s · construction '+((T_C0-T_ST)/1000).toFixed(1)+' s · compilation '+((T_C1-T_C0)/1000).toFixed(1)+' s · total '+(T_C1/1000).toFixed(1)+' s';setTimeout(bootHide,120);setTimeout(()=>msg.style.opacity=0,15000)}
