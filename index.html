@@ -1920,15 +1920,10 @@ function prepBenches(o,L,mpu){
    const p={x,z,y:y0,rot:Math.atan2(c.nx,c.nz)};BENCHCAND.push(p);const k=sk(x,z);if(sg.has(k))sg.get(k).push(p);else sg.set(k,[p]);break}}
  BENCHDIAG='banc '+md.len.toFixed(1)+'×'+md.dep.toFixed(1)+'×'+md.hm.toFixed(2)+' m · '+md.nvt+' sommets · bordures '+cand.length+' · emplacements valides '+BENCHCAND.length;
  console.log('[bancs]',BENCHDIAG);return BENCHCAND.length}
-function pickBenchTiles(TL){ // tuiles à bancs : deux tuiles à bancs sont toujours séparées par BENCH_GAP tuiles vides
- const D=BENCH_GAP+1,far=(a,b)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]))>=D;
- const hs=(a,b,s)=>{let h=Math.imul((a*73856093)^(b*19349663)^(s*83492791),0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;return h>>>0};
- let best=[];
- for(let s=BENCH_SEED;s<BENCH_SEED+400;s++){const order=TL.slice().sort((p,q)=>hs(p[0],p[1],s)-hs(q[0],q[1],s)),pick=[];
-  for(const t of order)if(pick.every(u=>far(t,u)))pick.push(t);
-  if(pick.length>best.length)best=pick;if(pick.length>=3)break}
- BENCHDIAG+=' · tuiles à bancs : '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
- best=best.slice(0,BENCH_MAXTILES);return new Set(best.map(t=>t[0]+','+t[1]))}
+function pickBenchTiles(TL){ // tuiles à bancs : une tuile sur deux, en damier (comme les pions d'un jeu de dames)
+ const best=TL.filter(t=>(((t[0]+t[1])%2)+2)%2===0);
+ BENCHDIAG+=' · tuiles à bancs (damier) : '+best.length+'/'+TL.length+' '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
+ return new Set(best.map(t=>t[0]+','+t[1]))}
 function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dans le repère de la tuile d'origine, la tuile (miroir compris) les place
  if(!BENCHSET.has(i+','+j)||!BENCHCAND.length||!BENCHMOD||!BENCHGLB)return;
  const md=BENCHMOD,U=BENCH_U,hs=(n,a,b)=>{let h=Math.imul((n*2654435761)^(a*73856093)^(b*19349663),0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;return h>>>0};
