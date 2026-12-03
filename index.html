@@ -1825,7 +1825,7 @@ function start(o){
  for(const[i,j]of TL){const tg=new THREE.Group();
   tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1); // miroirs alternés : les routes se raccordent
   let ex=[];if(i===0&&j===0)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);try{addBenches(tg,i,j)}catch(e){console.warn('Bancs',e)}
-  {const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal)cast.push(c)});const T={g:tg,cast,vis:true,sh:true,lod:false,px:null,bld:[]};
+  {const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal&&c.name!=='Banc_GLB')cast.push(c)});const T={g:tg,cast,vis:true,sh:true,lod:false,px:null,bld:[]};
    if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
     if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}
     const im=new THREE.InstancedMesh(LODBOX,LODMAT,info.slots.length),M4=new THREE.Matrix4(),Sc=new THREE.Vector3(),Q=new THREE.Quaternion(),Ps=new THREE.Vector3();
@@ -1851,9 +1851,22 @@ const BENCH_GAP=2;        // nombre de tuiles VIDES entre deux tuiles à bancs (
 const BENCH_PER_TILE=2;   // bancs par tuile à bancs
 const BENCH_SEP=90;       // distance mini (m) entre deux bancs de la même tuile
 const BENCH_MARGIN=.45;   // marge (m) de trottoir libre autour du banc (côté rue comme côté bâtiments)
+const BENCH_MAXTILES=4;  // nombre max de tuiles à bancs (allège la mémoire sur iPhone)
+const BENCH_VMAX=40000;  // budget de sommets par tuile : un banc lourd => moins de bancs par tuile
 const BENCH_SEED=7;       // change ce nombre pour tirer d'autres tuiles à bancs
 let BENCHGLB=null,BENCHERR=false,BENCHDIAG='non exécuté',BENCHCAND=[],BENCHMOD=null,BENCHSET=new Set(),BENCH_U=1,BENCHPLACED=0;
-function loadBenchModel(){return new Promise(res=>{try{binLoader.load(BENCH_URL,g=>{BENCHGLB=g.scene;try{capTextures(BENCHGLB)}catch(e){}res()},undefined,e=>{BENCHERR=true;console.warn('Banc GLB : échec de chargement',BENCH_URL,e);res()})}catch(e){BENCHERR=true;console.warn(e);res()}})}
+function lightenBench(root){ // banc : toutes les textures (couleur, relief, reflets, ombrage) gardées mais réduites, pas d'ombres portées (mémoire GPU limitée sur iPhone / Safari)
+ const MAXPX=MODESUR?128:256,seen=new Set();
+ root.traverse(c=>{if(!c.isMesh)return;
+  c.castShadow=false;c.userData.noCast=true;
+  [].concat(c.material).forEach(m=>{if(!m)return;
+   for(const k of ['map','normalMap','roughnessMap','metalnessMap','aoMap','bumpMap','emissiveMap','alphaMap']){const t=m[k];if(!t||seen.has(t))continue;seen.add(t);const im=t.image;
+    if(im&&im.width&&im.height&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){
+     const sc=Math.min(1,MAXPX/Math.max(im.width,im.height));
+     if(sc<1){try{const w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);t.image=cv;if(im.close)try{im.close()}catch(e){}}catch(e){}}}
+    t.anisotropy=1;t.needsUpdate=true}})});
+ console.log('[bancs] textures réduites à '+MAXPX+' px max (toutes les cartes gardées)')}
+function loadBenchModel(){return new Promise(res=>{try{binLoader.load(BENCH_URL,g=>{BENCHGLB=g.scene;try{lightenBench(BENCHGLB)}catch(e){try{capTextures(BENCHGLB)}catch(e2){}}res()},undefined,e=>{BENCHERR=true;console.warn('Banc GLB : échec de chargement',BENCH_URL,e);res()})}catch(e){BENCHERR=true;console.warn(e);res()}})}
 function benchInfo(sc){ // taille du banc + côté du dossier (dossier = partie haute décalée sur un côté de la profondeur)
  sc.updateMatrixWorld(true);
  const inv=new THREE.Matrix4().copy(sc.matrixWorld).invert(),subs=[],v=new THREE.Vector3(),bb=new THREE.Box3();
@@ -1915,16 +1928,16 @@ function pickBenchTiles(TL){ // tuiles à bancs : deux tuiles à bancs sont touj
   for(const t of order)if(pick.every(u=>far(t,u)))pick.push(t);
   if(pick.length>best.length)best=pick;if(pick.length>=3)break}
  BENCHDIAG+=' · tuiles à bancs : '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
- return new Set(best.map(t=>t[0]+','+t[1]))}
+ best=best.slice(0,BENCH_MAXTILES);return new Set(best.map(t=>t[0]+','+t[1]))}
 function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dans le repère de la tuile d'origine, la tuile (miroir compris) les place
  if(!BENCHSET.has(i+','+j)||!BENCHCAND.length||!BENCHMOD||!BENCHGLB)return;
  const md=BENCHMOD,U=BENCH_U,hs=(n,a,b)=>{let h=Math.imul((n*2654435761)^(a*73856093)^(b*19349663),0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;return h>>>0};
  const order=BENCHCAND.map((c,n)=>({c,h:hs(n,i+5,j+9)})).sort((p,q)=>p.h-q.h).map(e=>e.c),sep2=(BENCH_SEP*U)**2,pick=[];
- for(const c of order){if(pick.every(p=>(p.x-c.x)**2+(p.z-c.z)**2>=sep2))pick.push(c);if(pick.length>=BENCH_PER_TILE)break}
+ for(const c of order){if(pick.every(p=>(p.x-c.x)**2+(p.z-c.z)**2>=sep2))pick.push(c);if(pick.length>=Math.max(1,Math.min(BENCH_PER_TILE,Math.floor(BENCH_VMAX/Math.max(1,md.nvt)))))break}
  if(!pick.length)return;
  const grp=new THREE.Group();grp.name='Bancs_GLB';grp.userData.noLamp=true;
  for(const c of pick){const pv=BENCHGLB.clone(true);pv.position.set(-md.cx,-md.mn,-md.cz);pv.rotation.set(0,0,0);pv.scale.set(1,1,1); // centre-bas du banc = point de pose
-  pv.traverse(n=>{if(n.isMesh){n.name='Banc_GLB';n.userData.noLamp=true}});
+  pv.traverse(n=>{if(n.isMesh){n.name='Banc_GLB';n.userData.noLamp=true;n.userData.noCast=true;n.castShadow=false}});
   const ob=new THREE.Group();ob.add(pv);ob.position.set(c.x,c.y-.01*U,c.z);ob.rotation.y=c.rot+md.ro;ob.scale.setScalar(md.k*U);grp.add(ob)}
  grp.traverse(n=>{n.updateMatrix();n.matrixAutoUpdate=false});
  tg.add(grp);BENCHPLACED+=pick.length}
