@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><title>Ville 3D – New York</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><title>index</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#9fc4e8;font-family:system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 canvas{display:block;touch-action:none}
@@ -30,7 +30,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 (function(){try{
  if(!('serviceWorker' in navigator)||!('caches' in window))return;
  if(location.protocol!=='https:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1')return;
- navigator.serviceWorker.register('sw.js').catch(function(e){console.warn('[cache] Service Worker non enregistré',e)});
+ navigator.serviceWorker.register('Sw.js').catch(function(e){console.warn('[cache] Service Worker non enregistré',e)});
  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){})}catch(e){}
  /* vider le cache à la main (console) : nyCacheClear() */
  window.nyCacheClear=function(){return caches.keys().then(function(k){return Promise.all(k.filter(function(n){return n.indexOf('ny-cache-')===0}).map(function(n){return caches.delete(n)}))})};
@@ -42,7 +42,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/meshopt_decoder.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
-<script src="perso.js?v=22"></script>
+<script src="Perso.js?v=22"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -74,8 +74,8 @@ const MODESUR=(()=>{let sf=false;try{const H=location.hash+location.search,st=lo
 const scene=new THREE.Scene();scene.background=new THREE.Color(SKY.fog);scene.fog=new THREE.Fog(SKY.fog,300,2200);
 const cam=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.5,4000);
 const IS_MOBILE=true;
-const r=new THREE.WebGLRenderer({antialias:!IS_MOBILE&&!/sansmsaa/i.test(location.hash+location.search),powerPreference:'high-performance'});
-r.setPixelRatio(Math.min(devicePixelRatio||1,IS_MOBILE?1:1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=false;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
+const r=new THREE.WebGLRenderer({antialias:!/sansmsaa/i.test(location.hash+location.search),powerPreference:'high-performance'});
+r.setPixelRatio(Math.min(devicePixelRatio||1,1.5));r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=(()=>{try{return parseFloat(localStorage.getItem('ny_expo_day'))||SKY.expo}catch(e){return SKY.expo}})();r.shadowMap.enabled=false;r.shadowMap.type=THREE.PCFSoftShadowMap;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=true;
 r.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();try{bootHide();msg.style.opacity=1;msg.textContent='Contexte graphique perdu (mémoire Safari). Recharge la page.'}catch(_){}});
 document.body.prepend(r.domElement);
 r.debug.onShaderError=(gl,p,vs,fs)=>{try{msg.style.opacity=1;msg.textContent='ERREUR SHADER : '+(gl.getProgramInfoLog(p)||'')+' '+(gl.getShaderInfoLog(vs)||'')+' '+(gl.getShaderInfoLog(fs)||'')}catch(e){}};
@@ -1984,9 +1984,9 @@ INTERIORS.api.attach({THREE,topAt,cityStats,scene,cam,renderer:r,P,ground,npcGro
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)};
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
-const prBase=()=>Math.min(devicePixelRatio||1,IS_MOBILE?1:1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
+const prBase=()=>Math.min(devicePixelRatio||1,1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.6:.9,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.9:.9,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
