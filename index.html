@@ -1844,6 +1844,7 @@ function start(o){
 // Règles : 2 bancs max par tuile · 2 tuiles vides entre deux tuiles à bancs · le banc est entièrement sur le trottoir (marge libre tout autour), dossier côté bâtiments, assise tournée vers la rue
 // Positions calculées une fois dans le repère de la tuile d'origine ; chaque tuile à bancs en reçoit 2 différents (choix pseudo-aléatoire stable)
 const BENCH_URL=R2+'bench__park_-_4mb.glb';
+const BENCH_URLS=[BENCH_URL,R2+'Trottoir/Banc/bench__park_-_4mb.glb',R2+'Trottoir/Bancs/bench__park_-_4mb.glb',R2+'Trottoir/Banc%20/bench__park_-_4mb.glb',R2+'Banc/bench__park_-_4mb.glb',R2+'Bancs/bench__park_-_4mb.glb']; // le GLB est cherché à ces adresses dans l'ordre ; si aucune ne répond, un banc simple est posé à la place (les bancs restent visibles) · mets ici le vrai lien de ton banc en premier si tu le connais
 const BENCH_HM=1.45;      // hauteur voulue (m) du banc : proportionnée au joueur de 3 m (un vrai banc fait environ la moitié d'un adulte) · change ici s'il te paraît trop grand / petit
 const BENCH_LMAX=3.9;     // longueur maximum (m) : un banc plus long est réduit
 const BENCH_ROT=0;        // rotation de correction (radians) si le banc regarde du mauvais côté (ex. Math.PI)
@@ -1854,7 +1855,7 @@ const BENCH_MARGIN=.45;   // marge (m) de trottoir libre autour du banc (côté 
 const BENCH_MAXTILES=4;  // nombre max de tuiles à bancs (allège la mémoire sur iPhone)
 const BENCH_VMAX=40000;  // budget de sommets par tuile : un banc lourd => moins de bancs par tuile
 const BENCH_SEED=7;       // change ce nombre pour tirer d'autres tuiles à bancs
-let BENCHGLB=null,BENCHERR=false,BENCHDIAG='non exécuté',BENCHCAND=[],BENCHMOD=null,BENCHSET=new Set(),BENCH_U=1,BENCHPLACED=0;
+let BENCHGLB=null,BENCHERR=false,BENCHDIAG='non exécuté',BENCHCAND=[],BENCHMOD=null,BENCHSET=new Set(),BENCH_U=1,BENCHPLACED=0,BENCHFB=false,BENCHSRC='';
 function lightenBench(root){ // banc : toutes les textures (couleur, relief, reflets, ombrage) gardées mais réduites, pas d'ombres portées (mémoire GPU limitée sur iPhone / Safari)
  const MAXPX=MODESUR?128:256,seen=new Set();
  root.traverse(c=>{if(!c.isMesh)return;
@@ -1866,7 +1867,16 @@ function lightenBench(root){ // banc : toutes les textures (couleur, relief, ref
      if(sc<1){try{const w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);t.image=cv;if(im.close)try{im.close()}catch(e){}}catch(e){}}}
     t.anisotropy=1;t.needsUpdate=true}})});
  console.log('[bancs] textures réduites à '+MAXPX+' px max (toutes les cartes gardées)')}
-function loadBenchModel(){return new Promise(res=>{try{binLoader.load(BENCH_URL,g=>{BENCHGLB=g.scene;try{lightenBench(BENCHGLB)}catch(e){try{capTextures(BENCHGLB)}catch(e2){}}res()},undefined,e=>{BENCHERR=true;console.warn('Banc GLB : échec de chargement',BENCH_URL,e);res()})}catch(e){BENCHERR=true;console.warn(e);res()}})}
+function benchFallback(){ // banc simple (assise + dossier + 2 pieds) : sert seulement si le GLB est introuvable
+ const g=new THREE.Group(),wood=new THREE.MeshStandardMaterial({color:0x7a5230,roughness:.85,metalness:0}),met=new THREE.MeshStandardMaterial({color:0x2b2b2b,roughness:.6,metalness:.3});
+ const bx=(w,h,d,x,y,z,m)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);g.add(b)};
+ bx(1.8,.06,.5,0,.45,0,wood);bx(1.8,.4,.05,0,.75,-.25,wood);bx(.06,.45,.5,-.8,.225,0,met);bx(.06,.45,.5,.8,.225,0,met);
+ return g}
+function loadBenchModel(){return new Promise(res=>{let k=0;
+ const next=()=>{if(k>=BENCH_URLS.length){BENCHERR=true;BENCHFB=true;console.warn('Banc GLB introuvable aux adresses testées, banc simple utilisé',BENCH_URLS);try{BENCHGLB=benchFallback()}catch(e){console.warn(e)}res();return}
+  const u=BENCH_URLS[k++];
+  try{binLoader.load(u,g=>{BENCHGLB=g.scene;BENCHSRC=u;try{lightenBench(BENCHGLB)}catch(e){try{capTextures(BENCHGLB)}catch(e2){}}res()},undefined,()=>next())}catch(e){next()}};
+ next()})}
 function benchInfo(sc){ // taille du banc + côté du dossier (dossier = partie haute décalée sur un côté de la profondeur)
  sc.updateMatrixWorld(true);
  const inv=new THREE.Matrix4().copy(sc.matrixWorld).invert(),subs=[],v=new THREE.Vector3(),bb=new THREE.Box3();
@@ -1880,16 +1890,16 @@ function benchInfo(sc){ // taille du banc + côté du dossier (dossier = partie 
  if(Math.abs(avg)>dep*.04){if(alongX)fz=avg>0?-1:1;else{fx=avg>0?-1:1;fz=0}}
  const L=Math.max(sx,sz);let hm=BENCH_HM;if(L/sy*hm>BENCH_LMAX)hm=BENCH_LMAX*sy/L;const k=hm/sy;
  return{cx,cz,mn:bb.min.y,H:sy,k,ro:-Math.atan2(fx,fz)+BENCH_ROT,len:L*k,dep:dep*k,nvt,hm}}
-function prepBenches(o,L,mpu){
+function prepBenches(o,L,mpu,lax){
  BENCHCAND=[];BENCHMOD=null;
  const C=LCTX;if(!C){BENCHDIAG='carte routes/trottoirs indisponible';return 0}
- if(!BENCHGLB){BENCHDIAG='GLB non chargé'+(BENCHERR?' (échec de téléchargement)':'');return 0}
+ if(!BENCHGLB){BENCHGLB=benchFallback();BENCHFB=true;BENCHERR=true} // GLB pas encore arrivé au moment de poser les bancs : banc simple à la place
  const md=benchInfo(BENCHGLB);if(!md){BENCHDIAG='modèle inutilisable';return 0}
  BENCHMOD=md;
- try{BENCHGLB.traverse(c=>{if(!c.isMesh||!c.material)return;const arr=[].concat(c.material).map(m=>{if(!m||!m.isMeshStandardMaterial)return m;const k=m.clone();
+ if(!lax&&!BENCHFB)try{BENCHGLB.traverse(c=>{if(!c.isMesh||!c.material)return;const arr=[].concat(c.material).map(m=>{if(!m||!m.isMeshStandardMaterial)return m;const k=m.clone();
    k.metalnessMap=null;k.metalness=Math.min(k.metalness,.15);k.roughness=Math.max(k.roughness,.55);k.envMapIntensity=.5; // mat, sans reflet blanc du ciel (comme les bornes d'incendie)
    k.emissiveMap=null;k.emissive.setRGB(0,0,0);k.emissiveIntensity=0;k.needsUpdate=true;return k});c.material=Array.isArray(c.material)?arr:arr[0]})}catch(e){console.warn('Banc : matériau',e)}
- const U=1/mpu;BENCH_U=U;const cm=C.cm,rr=C.rr,Dx=C.Dx,Dz=C.Dz,win=(2*rr+1)*(2*rr+1),m=BENCH_MARGIN,hl=md.len/2+m,hd=md.dep/2+m,tol=.12*U,per=Math.max(2,Math.round(4/cm));
+ const U=1/mpu;BENCH_U=U;const cm=C.cm,rr=C.rr,Dx=C.Dx,Dz=C.Dz,win=(2*rr+1)*(2*rr+1),m=lax?.12:BENCH_MARGIN,hl=md.len/2+m,hd=md.dep/2+m,tol=(lax?.3:.12)*U,bf=lax?.6:1,per=Math.max(2,Math.round(4/cm));
  const isW=(i,j)=>i>=0&&j>=0&&i<Dx&&j<Dz&&C.S[j*Dx+i]&&!C.R[j*Dx+i];
  const na=Math.max(1,Math.ceil(2*hl/.3)),nb=Math.max(1,Math.ceil(2*hd/.3));
  const fp=(x,z,nx,nz,y0)=>{const tx=-nz,tz=nx; // tout le rectangle du banc (+ marge) doit être sur du trottoir, à plat, sans route
@@ -1898,7 +1908,7 @@ function prepBenches(o,L,mpu){
  // zones interdites : coins de carrefour, lampadaires, poubelles, bouches d'incendie, feux
  const CS=14*U,blk=new Map(),bk=(x,z)=>Math.floor(x/CS)+','+Math.floor(z/CS),addB=(x,z,r)=>{const k=bk(x,z),a=blk.get(k)||[];a.push({x,z,r:r*U});blk.set(k,a)};
  (BINCORNERS||[]).forEach(c=>addB(c.x,c.z,10));(L||[]).forEach(q=>addB(q.x,q.z,3.5));(BINPTS||[]).forEach(q=>addB(q.x,q.z,4));(HYDPTS||[]).forEach(q=>addB(q.x,q.z,3.5));(TLPTS||[]).forEach(q=>q&&q.x!==undefined&&addB(q.x,q.z,6));
- const blocked=(x,z)=>{const ci=Math.floor(x/CS),cj=Math.floor(z/CS);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const l=blk.get((ci+a)+','+(cj+b));if(l)for(const q of l)if((q.x-x)**2+(q.z-z)**2<q.r*q.r)return true}return false};
+ const blocked=(x,z)=>{const ci=Math.floor(x/CS),cj=Math.floor(z/CS);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const l=blk.get((ci+a)+','+(cj+b));if(l)for(const q of l)if((q.x-x)**2+(q.z-z)**2<(q.r*bf)**2)return true}return false};
  // bordures de trottoir (même détection que les bouches d'incendie) : nx,nz = direction de la route
  const cand=[];
  for(let j=rr;j<Dz-rr;j++)for(let i=rr;i<Dx-rr;i++){const k=j*Dx+i;if(!C.S[k]||C.R[k])continue;
@@ -1918,8 +1928,10 @@ function prepBenches(o,L,mpu){
    if(!fp(x,z,c.nx,c.nz,y0))continue;
    if(blocked(x,z))break;
    const p={x,z,y:y0,rot:Math.atan2(c.nx,c.nz)};BENCHCAND.push(p);const k=sk(x,z);if(sg.has(k))sg.get(k).push(p);else sg.set(k,[p]);break}}
- BENCHDIAG='banc '+md.len.toFixed(1)+'×'+md.dep.toFixed(1)+'×'+md.hm.toFixed(2)+' m · '+md.nvt+' sommets · bordures '+cand.length+' · emplacements valides '+BENCHCAND.length;
- console.log('[bancs]',BENCHDIAG);return BENCHCAND.length}
+ BENCHDIAG=(BENCHFB?'BANC SIMPLE (GLB introuvable) · ':'GLB '+BENCHSRC.split('/').slice(-2).join('/')+' · ')+'banc '+md.len.toFixed(1)+'×'+md.dep.toFixed(1)+'×'+md.hm.toFixed(2)+' m · '+md.nvt+' sommets · bordures '+cand.length+' · emplacements valides '+BENCHCAND.length+(lax?' (placement assoupli)':'');
+ console.log('[bancs]',BENCHDIAG);
+ if(BENCHCAND.length<4&&!lax)return prepBenches(o,L,mpu,true);
+ return BENCHCAND.length}
 function pickBenchTiles(TL){ // tuiles à bancs : une tuile sur deux, en damier (comme les pions d'un jeu de dames)
  const best=TL.filter(t=>(((t[0]+t[1])%2)+2)%2===0);
  BENCHDIAG+=' · tuiles à bancs (damier) : '+best.length+'/'+TL.length+' '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
