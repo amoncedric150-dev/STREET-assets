@@ -46,6 +46,7 @@ const CFG={
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
  decoupeCheveux:false, // false : AUCUNE transparence sur aucun matériau (alphaTest = 0) · true : cils / cheveux gardent une découpe nette (alphaTest .5, sans mélange transparent) si leurs cartes d'alpha s'affichent en carrés pleins
+ retargetDirect:'auto', // 'auto' : si le squelette est de type Mixamo (os « mixamorig… »), les rotations des animations sont COPIÉES telles quelles (même squelette = même repère : rien ne peut plier le corps) · true : toujours copie directe · false : ancien calcul de recalage entre deux poses de repos
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -173,7 +174,7 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
   if(!bone){perdus++;return}
   const nt=t.clone();nt.name=bone.name+'.quaternion';
   const sb=srcPar.get(k),rt=rest&&rest.get(bone);
-  if(sb&&rt){
+  if(!CFG._direct&&sb&&rt){
    const Ps=relQ(sb.parent,srcRoot,new THREE.Quaternion()),Ws=relQ(sb,srcRoot,new THREE.Quaternion());
    const left=rt.P.clone().invert().multiply(Ps),right=Ws.clone().invert().multiply(rt.W);
    const v=nt.values;
@@ -555,6 +556,7 @@ PERSO.startLoad=function(){
    PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp,fl:par('leftfoot'),fr:par('rightfoot')}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
   let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
   {const hb=bones.find(b=>cle(b.name).toLowerCase()==='hips');if(hb){const hv=new THREE.Vector3();hb.getWorldPosition(hv);PERSO.hipsH=hv.y}}
+  CFG._direct=CFG.retargetDirect==='auto'?bones.some(b=>/mixamorig/i.test(b.name)):!!CFG.retargetDirect;
   const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
 
   // animations (FBX)
@@ -573,7 +575,7 @@ PERSO.startLoad=function(){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-   try{const c=calibrer(root,holder,bones,mixer,PERSO.actions.idle||Object.values(PERSO.actions)[0]);PERSO.calib=c;if(c)status('Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)'),9000)}catch(e){warn('calibrage',e)}
+   try{const c=calibrer(root,holder,bones,mixer,PERSO.actions.idle||Object.values(PERSO.actions)[0]);PERSO.calib=c;if(c)status('Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)')+' · animations : '+(CFG._direct?'copie directe':'recalage calculé'),9000)}catch(e){warn('calibrage',e)}
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
