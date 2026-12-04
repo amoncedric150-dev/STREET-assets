@@ -439,13 +439,21 @@ PERSO.startLoad=function(){
   const root=gltf.scene;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
-  // mise à l'échelle : on mesure le modèle et on le ramène à CFG.hauteur
+  // redressement automatique si le modèle est Z-up (comme Principal1.glb) + mesure réelle sur les sommets skinnés
   holder.updateMatrixWorld(true);
-  const box=new THREE.Box3().setFromObject(root),h=box.max.y-box.min.y;
+  {let hb=null,tp=null;root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(k==='hips')hb=o;else if(k==='head'||k==='neck')tp=o}});
+   if(hb&&tp){const vh=new THREE.Vector3(),vt=new THREE.Vector3();hb.getWorldPosition(vh);tp.getWorldPosition(vt);vt.sub(vh);
+    if(Math.abs(vt.z)>Math.abs(vt.y)){const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(vt.z>0?-Math.PI/2:Math.PI/2,Math.PI,0,'YXZ'));root.quaternion.premultiply(q);holder.updateMatrixWorld(true)}}}
+  const skinnedBox=()=>{let mnY=1e9,mxY=-1e9;const vv=new THREE.Vector3();holder.updateMatrixWorld(true);
+   root.traverse(o=>{if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;if(o.skeleton)o.skeleton.update();
+    const pa=o.geometry.attributes.position,st=Math.max(1,Math.floor(pa.count/600));
+    for(let i=0;i<pa.count;i+=st){vv.fromBufferAttribute(pa,i);if(o.applyBoneTransform)o.applyBoneTransform(i,vv);else if(o.boneTransform)o.boneTransform(i,vv);vv.applyMatrix4(o.matrixWorld);if(vv.y<mnY)mnY=vv.y;if(vv.y>mxY)mxY=vv.y}});
+   if(mnY>mxY){const b=new THREE.Box3().setFromObject(root);return{mnY:b.min.y,mxY:b.max.y}}return{mnY,mxY}};
+  const box=skinnedBox(),h=box.mxY-box.mnY;
   if(!(h>0)){throw new Error('modèle vide')}
   const s=CFG.hauteur/h;root.scale.multiplyScalar(s);
   holder.updateMatrixWorld(true);
-  const b2=new THREE.Box3().setFromObject(root);root.position.y-=b2.min.y; // pieds à y = 0
+  const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
 
   const bones=[];
