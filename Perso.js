@@ -10,16 +10,16 @@
 const CFG={
  // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
  // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
+ // perso1.fbx UNIQUEMENT : d'abord à son adresse R2, puis à côté de index.html en secours (plus d'ancien perso, plus de capsule)
  modele:[
   'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso1.fbx',
-  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso.fbx',
   'perso1.fbx'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- hauteur:3.1,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ hauteur:3.05,         // taille du joueur en mètres, mesurée sur les vrais sommets de la peau puis vérifiée (doit rester entre 3,0 et 3,1 m)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:-.025,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
@@ -45,6 +45,7 @@ const CFG={
  contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
+ decoupeCheveux:false, // false : AUCUNE transparence sur aucun matériau (alphaTest = 0) · true : cils / cheveux gardent une découpe nette (alphaTest .5, sans mélange transparent) si leurs cartes d'alpha s'affichent en carrés pleins
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -54,16 +55,7 @@ const warn=(...a)=>console.warn('[PERSO]',...a);
 
 function status(txt,ms){try{if(typeof msg!=='undefined'&&msg){msg.style.opacity=1;msg.textContent=txt;setTimeout(()=>{try{msg.style.opacity=0}catch(e){}},ms||6000)}}catch(e){}}
 
-// ---------- chargeurs ----------
-let gltfLoader=null;
-function getGLTF(){
- if(gltfLoader)return gltfLoader;
- gltfLoader=new THREE.GLTFLoader();
- try{if(THREE.DRACOLoader){const d=new THREE.DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/');gltfLoader.setDRACOLoader(d)}}catch(e){warn('Draco',e)}
- try{if(window.MeshoptDecoder)gltfLoader.setMeshoptDecoder(window.MeshoptDecoder)}catch(e){}
- return gltfLoader;
-}
-
+// ---------- chargeurs : FBXLoader uniquement ----------
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
 function essayer(loader,noms,onok,onfail){
  const bases=[(typeof R2!=='undefined'?R2:''),''];
@@ -76,6 +68,43 @@ function essayer(loader,noms,onok,onfail){
  })();
 }
 const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(new Error('introuvable : '+noms.join(' / ')))));
+
+
+// ---------- textures : attendre leur chargement, réduire à 512 px (256 px pour les normales), libérer les images d'origine ----------
+// FBXLoader rend le modèle AVANT que ses images soient décodées : il faut donc attendre, sinon la réduction ne se fait jamais et les images pleine taille restent en mémoire (cause fréquente de plantage Safari).
+const TEXS=['map','normalMap','roughnessMap','metalnessMap','aoMap','bumpMap','emissiveMap'];
+const PIXEL='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+function texturesPretes(root,ms){
+ return new Promise(ok=>{const t0=Date.now();
+  (function w(){let att=false;
+   root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;
+    for(const k of TEXS){const tx=m[k];if(!tx)continue;const im=tx.image;
+     if(!im||(typeof HTMLImageElement!=='undefined'&&im instanceof HTMLImageElement&&!(im.complete&&im.naturalWidth>0)))att=true}})});
+   if(!att||Date.now()-t0>ms)ok();else setTimeout(w,60)})()})}
+function libererImage(im){ // rend la mémoire de l'image d'origine (Safari garde sinon l'image décodée)
+ try{
+  if(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap){im.close();return}
+  if(typeof HTMLImageElement!=='undefined'&&im instanceof HTMLImageElement){const u=im.src;im.onload=im.onerror=null;im.src=PIXEL;if(u&&u.indexOf('blob:')===0)URL.revokeObjectURL(u);return}
+  if(typeof HTMLCanvasElement!=='undefined'&&im instanceof HTMLCanvasElement){im.width=im.height=1}
+ }catch(_){}}
+function reduireTextures(root){
+ const G=new Map(),vus=new Set();
+ root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;
+  for(const k of TEXS){const tx=m[k];if(!tx||vus.has(tx))continue;vus.add(tx);tx.anisotropy=k==='map'?2:1;
+   if(!tx.image)continue;let a=G.get(tx.image);if(!a){a=[];G.set(tx.image,a)}a.push({tx,mx:k==='map'?512:256})}})});
+ G.forEach((a,im)=>{ // une image à la fois : le pic de mémoire reste bas
+  const w0=im.naturalWidth||im.width,h0=im.naturalHeight||im.height;if(!(w0&&h0))return;
+  const cv={};let tous=true;
+  a.forEach(({tx,mx})=>{
+   if(Math.max(w0,h0)<=mx){tous=false;return}
+   try{let c=cv[mx];
+    if(!c){const sc=mx/Math.max(w0,h0),w=Math.max(1,Math.round(w0*sc)),h=Math.max(1,Math.round(h0*sc));c=document.createElement('canvas');c.width=w;c.height=h;const cx=c.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);cv[mx]=c}
+    tx.image=c;tx.needsUpdate=true}catch(e){tous=false;warn('texture',e)}});
+  if(tous)libererImage(im)})}
+function libererSource(src){ // un FBX d'animation n'est plus utile une fois les pistes copiées : on rend sa mémoire
+ try{src.traverse(o=>{if(o.geometry&&o.geometry.dispose)o.geometry.dispose();
+  if(o.material)[].concat(o.material).forEach(m=>{if(!m)return;for(const k of TEXS){const tx=m[k];if(tx){if(tx.image)libererImage(tx.image);if(tx.dispose)tx.dispose()}}if(m.dispose)m.dispose()})})}catch(_){}}
 
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const BM={hips:'Hips',spine1:'Spine',spine2:'Spine1',spine3:'Spine2',neck:'Neck',head:'Head'};
@@ -168,6 +197,7 @@ function standard(m){
  if(!m||m.isMeshStandardMaterial||m.isMeshPhysicalMaterial)return m;
  // matériau « sans lumière » (Basic / unlit) : on le remplace par un matériau éclairé en gardant la texture
  const n=new THREE.MeshStandardMaterial({name:m.name,map:m.map||null,normalMap:m.normalMap||null,normalScale:m.normalScale?m.normalScale.clone():new THREE.Vector2(1,1),color:m.color?m.color.clone():new THREE.Color(1,1,1),transparent:!!m.transparent,opacity:m.opacity,alphaTest:m.alphaTest||0,side:m.side,roughness:.75,metalness:0});
+ try{m.dispose()}catch(e){}
  return n}
 function eclairer(m){
  if(!m)return;
@@ -429,17 +459,17 @@ PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage 
 
 // On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
 function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
- if(pret||Date.now()-t0>90000)setTimeout(ok,1500);else setTimeout(w,500)})()})}
+ if(pret||Date.now()-t0>90000)setTimeout(ok,pret?250:1500);else setTimeout(w,500)})()})}
 
 PERSO._started=false;
 PERSO.initPlayer=function(P){PERSO.P=P;};
 PERSO.startLoad=function(){
  const P=PERSO.P;if(!P||PERSO._started)return PERSO.pret;PERSO._started=true;
- const isFBX=CFG.modele.some(u=>/\.fbx(\?|$)/i.test(u));
- const mLoader=isFBX?(THREE.FBXLoader?new THREE.FBXLoader():null):getGLTF();
- if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
- charger(mLoader,CFG.modele).then(gltf=>{
-  const root=gltf.scene||gltf;
+ if(typeof THREE==='undefined'||!THREE.FBXLoader){warn('FBXLoader absent');PERSO._fini();return PERSO.pret}
+ const mLoader=new THREE.FBXLoader();
+ // séquentiel : on ne démarre qu'une fois la ville construite (écran #boot encore affiché), jamais en parallèle
+ villePrete().then(()=>charger(mLoader,CFG.modele)).then(fbxRoot=>{
+  const root=fbxRoot;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
   // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
@@ -451,7 +481,7 @@ PERSO.startLoad=function(){
     if(vt2.lengthSq()>1e-6){const ang=Math.atan2(vt2.x,vt2.z);if(Math.abs(ang)>.1){root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-ang));holder.updateMatrixWorld(true)}}}}
   const skinnedBox=()=>{let mnY=1e9,mxY=-1e9;const vv=new THREE.Vector3();holder.updateMatrixWorld(true);
    root.traverse(o=>{if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;if(o.skeleton)o.skeleton.update();
-    const pa=o.geometry.attributes.position,st=Math.max(1,Math.floor(pa.count/600));
+    const pa=o.geometry.attributes.position,st=Math.max(1,Math.ceil(pa.count/40000)); // quasi tous les sommets (40 000 au plus par pièce) : vraie taille, pas une estimation
     for(let i=0;i<pa.count;i+=st){vv.fromBufferAttribute(pa,i);if(o.applyBoneTransform)o.applyBoneTransform(i,vv);else if(o.boneTransform)o.boneTransform(i,vv);vv.applyMatrix4(o.matrixWorld);if(vv.y<mnY)mnY=vv.y;if(vv.y>mxY)mxY=vv.y}});
    if(mnY>mxY){const b=new THREE.Box3().setFromObject(root);return{mnY:b.min.y,mxY:b.max.y}}return{mnY,mxY}};
   const box=skinnedBox(),h=box.mxY-box.mnY;
@@ -459,6 +489,9 @@ PERSO.startLoad=function(){
   const s=CFG.hauteur/h;root.scale.multiplyScalar(s);
   holder.updateMatrixWorld(true);
   const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
+  {const b3=skinnedBox(),h3=b3.mxY-b3.mnY; // vérification : la taille réelle doit être dans 3,0 – 3,1 m, sinon une seconde correction
+   if(h3>0&&(h3<3.0||h3>3.1)){root.scale.multiplyScalar(CFG.hauteur/h3);holder.updateMatrixWorld(true);const b4=skinnedBox();root.position.y-=b4.mnY;holder.updateMatrixWorld(true)}
+   log('taille finale',(skinnedBox().mxY-skinnedBox().mnY).toFixed(3),'m')}
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
 
   const bones=[];
@@ -472,14 +505,14 @@ PERSO.startLoad=function(){
     const ms=[].concat(o.material);
     ms.forEach(m=>{
      if(!m)return;
-     eclairer(m);if(!/lash|hair|cil/i.test(m.name||'')){m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null}
-     for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?512:256;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
+     eclairer(m);m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null;m.blending=THREE.NormalBlending; // aucune transparence : corps, habits, cheveux
+     // (réduction des textures à 512 / 256 px : plus bas, reduireTextures(), une fois les images chargées)
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
      if(m.normalMap&&m.normalScale&&!m.userData.relief&&CFG.reliefHabits!==1){m.userData.relief=1;m.normalScale.multiplyScalar(CFG.reliefHabits)} // plis un peu plus marqués
      lumiere(m);
-     if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
+     if(CFG.decoupeCheveux&&/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
      m.needsUpdate=true})}
   });
   if(!bones.length)throw new Error('aucun os dans le modèle');
@@ -512,12 +545,12 @@ PERSO.startLoad=function(){
    PERSO.cur.play();
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
    PERSO.ready=true};
-  return noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
-   .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
-   .catch(e=>warn('animation',k,e.message))),Promise.resolve())
+  return texturesPretes(root,8000).then(()=>{reduireTextures(root)}).then(()=>pause(150)).then(()=>noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
+   .then(o=>{ajouter(k,o.animations&&o.animations[0],o);libererSource(o);if(k==='idle')montrer()})
+   .catch(e=>warn('animation',k,e.message))),Promise.resolve()))
    .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
- }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
- status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
+ }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} 
+ status('Personnage : '+e.message,20000)});
 };
 
 // ---------- à appeler à chaque image ----------
