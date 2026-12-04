@@ -166,7 +166,7 @@ function lumiere(m){
 function standard(m){
  if(!m||m.isMeshStandardMaterial||m.isMeshPhysicalMaterial)return m;
  // matériau « sans lumière » (Basic / unlit) : on le remplace par un matériau éclairé en gardant la texture
- const n=new THREE.MeshStandardMaterial({name:m.name,map:m.map||null,color:m.color?m.color.clone():new THREE.Color(1,1,1),transparent:!!m.transparent,opacity:m.opacity,alphaTest:m.alphaTest||0,side:m.side,roughness:.75,metalness:0});
+ const n=new THREE.MeshStandardMaterial({name:m.name,map:m.map||null,normalMap:m.normalMap||null,normalScale:m.normalScale?m.normalScale.clone():new THREE.Vector2(1,1),color:m.color?m.color.clone():new THREE.Color(1,1,1),transparent:!!m.transparent,opacity:m.opacity,alphaTest:m.alphaTest||0,side:m.side,roughness:.75,metalness:0});
  return n}
 function eclairer(m){
  if(!m)return;
