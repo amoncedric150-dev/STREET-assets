@@ -11,8 +11,8 @@ const CFG={
  // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
  // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
  modele:[
-  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso.glb',
-  'perso.glb'],
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso.fbx',
+  'perso.fbx'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
@@ -35,9 +35,9 @@ const CFG={
  ombreReelle:false,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
  doigtsRepos:false,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.10,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
- nuitLum:.45,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
+ nuitLum:.14,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
- pinPieds:false,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
+ pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
  habitsClair:0,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
  reliefHabits:1.5,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
@@ -152,12 +152,12 @@ function lumiere(m){
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
      'float plL=dot(plO,vec3(.299,.587,.114));vec3 plB=plO;'+
-     'vec3 plA=pow(max(plO,vec3(.0001)),vec3(.78));'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière (sinon noir × lumière = noir), sans changer sa teinte
-     'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.25);'+ // lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
+     'vec3 plA=mix(plO,pow(max(plO,vec3(.0001)),vec3(.78)),.25);'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière (sinon noir × lumière = noir), sans changer sa teinte
+     'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.55);'+ // lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
      'float plW=1.0-.5*smoothstep(.3,.8,plL);'+ // les tons clairs (t-shirt) sont moins relevés : ils ne brûlent pas
      'totalEmissiveRadiance+=plB*uPAmb*(.6+.4*plH);'+
-     'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.3+.7*plH)*.6*plW;'+ // lumière des lampadaires (même carte de lumière que le sol)
-     'totalEmissiveRadiance+=plA*uPLift*uPNight*(.4*(.5+.5*plH)+.8*plNL)*plW;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
+     'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.2+.8*plH)*.42*plW;'+ // lumière des lampadaires (même carte de lumière que le sol)
+     'totalEmissiveRadiance+=plB*uPLift*uPNight*(.15*(.4+.6*plH)+.85*plNL)*plW;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
   }catch(e){warn('lumière',e)}};
  m.customProgramCacheKey=()=>'persoLum2'+(rouge?'R':'')+(clair.length>30?'C':'');
  m.needsUpdate=true}
@@ -434,9 +434,11 @@ PERSO._started=false;
 PERSO.initPlayer=function(P){PERSO.P=P;};
 PERSO.startLoad=function(){
  const P=PERSO.P;if(!P||PERSO._started)return PERSO.pret;PERSO._started=true;
- if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');PERSO._fini();return PERSO.pret}
- charger(getGLTF(),CFG.modele).then(gltf=>{
-  const root=gltf.scene;
+ const isFBX=CFG.modele.some(u=>/\.fbx(\?|$)/i.test(u));
+ const mLoader=isFBX?(THREE.FBXLoader?new THREE.FBXLoader():null):getGLTF();
+ if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
+ charger(mLoader,CFG.modele).then(gltf=>{
+  const root=gltf.scene||gltf;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
   // redressement automatique si le modèle est Z-up (comme Principal1.glb) + mesure réelle sur les sommets skinnés
@@ -580,7 +582,7 @@ PERSO.update=function(P,dt){
  if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,2.4)*CFG.cadenceMarche;
  if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  if(A.idle)A.idle.timeScale=1;
- PERSO.mixer.update(dt);try{if(!PERSO._arms){const b=n=>PERSO.model&&PERSO.model.getObjectByProperty?null:null;const f=k=>{let r=null;PERSO.model.traverse(o=>{if(!r&&o.isBone&&cle(o.name).toLowerCase()===k)r=o});return r};PERSO._arms=[f('leftarm'),f('rightarm')]}if(PERSO._arms[0])PERSO._arms[0].rotateZ(.13);if(PERSO._arms[1])PERSO._arms[1].rotateZ(-.13)}catch(_){}
+ PERSO.mixer.update(dt);
  const wiS=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,1):0; // 0 en mouvement → 1 à l'arrêt complet
  // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
  try{
