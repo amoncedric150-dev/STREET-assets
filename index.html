@@ -1758,7 +1758,7 @@ const NEW_BLD_URLS=[
  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/House/realistic_chicago_buildings.glb',
  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/House/singapore_office_skyscraper_free.glb'
 ];
-const NEW_BLD_TEX=IS_MOBILE?512:1024;let NEW_BLDS=[];
+const NEW_BLD_TEX=IS_MOBILE?256:1024;let NEW_BLDS=[];
 function prepNewBld(root){
  root.updateMatrixWorld(true);
  let tb=new THREE.Box3().setFromObject(root);const ts=tb.getSize(new THREE.Vector3());
@@ -1769,17 +1769,18 @@ function prepNewBld(root){
  flat.forEach(m=>{if(m.parent){if(m.geometry)m.geometry.dispose();m.parent.remove(m)}});
  const seen=new Set();
  root.traverse(c=>{if(!c.isMesh)return;[].concat(c.material).forEach(m=>{if(!m)return;
+  if(m.isGLTFSpecularGlossinessMaterial||(m.onBeforeCompile&&m.onBeforeCompile.toString().length>25))m.userData.lampOn=true;
   for(const k of['map','emissiveMap','normalMap','roughnessMap','metalnessMap','aoMap','bumpMap','alphaMap']){const t=m[k];if(!t||seen.has(t))continue;seen.add(t);
    const im=t.image;if(!im||!im.width||!im.height)continue;
    if(!(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap)))continue;
    const mx=(k==='map'||k==='emissiveMap')?NEW_BLD_TEX:Math.round(NEW_BLD_TEX/2),sc=Math.min(1,mx/Math.max(im.width,im.height));
-   if(sc<1){try{const w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);t.image=cv;t.needsUpdate=true}catch(e){}}
+   if(sc<1){try{const w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);t.image=cv;if(im.close)try{im.close()}catch(_){}t.needsUpdate=true}catch(e){}}
    t.anisotropy=1}})});
  root.updateMatrixWorld(true);tb=new THREE.Box3().setFromObject(root);
  const c=tb.getCenter(new THREE.Vector3()),sz=tb.getSize(new THREE.Vector3());if(!(sz.x>0&&sz.y>0&&sz.z>0))return null;
  root.position.x-=c.x;root.position.z-=c.z;root.position.y-=tb.min.y;
  const pv=new THREE.Group();pv.add(root);pv.updateMatrixWorld(true);return{pv,sz}}
-function loadNewBldModels(){return Promise.all(NEW_BLD_URLS.map((u,i)=>new Promise(res=>{try{binLoader.load(u,g=>{try{const b=prepNewBld(g.scene);if(b)NEW_BLDS[i]=b}catch(e){console.warn('[Bâtiment '+i+']',e)}res()},undefined,e=>{console.warn('[Bâtiment '+i+'] échec',u,e);res()})}catch(e){res()}}))).then(()=>{NEW_BLDS=NEW_BLDS.filter(Boolean);console.log('[Nouveaux bâtiments] prêts :',NEW_BLDS.length)})}
+function loadNewBldModels(){let idx=0;const worker=()=>new Promise(res=>{(function next(){const i=idx++;if(i>=NEW_BLD_URLS.length){res();return}try{binLoader.load(NEW_BLD_URLS[i],g=>{try{const b=prepNewBld(g.scene);if(b)NEW_BLDS[i]=b}catch(e){console.warn('[Bâtiment '+i+']',e)}next()},undefined,e=>{console.warn('[Bâtiment '+i+'] échec',e);next()})}catch(e){next()}})()});return Promise.all([worker(),worker()]).then(()=>{NEW_BLDS=NEW_BLDS.filter(Boolean);console.log('[Nouveaux bâtiments] prêts :',NEW_BLDS.length)})}
 function fillNewTile(tg,o,info,ti){
  const t=o.clone(true);tg.add(t);if(!info||!NEW_BLDS.length)return{extra:[],bm:null};
  const par=nodeAt(t,info.path),S=info.slots,bm=new Array(S.length).fill(null),extra=[];
