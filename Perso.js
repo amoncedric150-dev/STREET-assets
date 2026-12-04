@@ -18,7 +18,7 @@ const CFG={
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- hauteur:3,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ hauteur:3.1,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
@@ -32,15 +32,15 @@ const CFG={
  cadenceMarche:1.15,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
  redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
- ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
+ ombreReelle:false,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
  doigtsRepos:false,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
- ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
+ ambiance:.10,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.45,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
- pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
+ pinPieds:false,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
- habitsClair:.25,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
- reliefHabits:1.3,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
+ habitsClair:0,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
+ reliefHabits:1.5,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
  contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
@@ -134,7 +134,7 @@ function lumiere(m){
 
  const rouge=CFG.habitsRouge&&!/hair|lash|brow|eye|teeth|tongue|cil|cheveux|dent|langue/i.test(m.name||''); // yeux, dents, cheveux : jamais teintés
  // éclaircissement des tons très sombres : un habit noir (albédo ~0) × lumière du soleil = noir pur, sans plis. On remonte la couleur de base des pixels quasi noirs (en gardant leurs variations, donc les plis de la texture), puis c'est la vraie lumière du jeu qui les révèle avec le relief. Yeux, dents, cils : jamais touchés.
- const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));';
+ const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));float plHi=smoothstep(.50,.92,dot(diffuseColor.rgb,vec3(.299,.587,.114)));diffuseColor.rgb*=mix(1.0,.80,plHi);';
  m.onBeforeCompile=sh=>{
   try{
    Object.assign(sh.uniforms,PUNI);
@@ -174,7 +174,7 @@ function eclairer(m){
  if(m.emissive)m.emissive.setRGB(0,0,0);m.emissiveMap=null;if(m.emissiveIntensity!==undefined)m.emissiveIntensity=0;
  m.aoMap=null;m.lightMap=null;m.flatShading=false;
  if(m.color&&m.map&&(m.color.r+m.color.g+m.color.b)/3<.3)m.color.setRGB(1,1,1); // teinte quasi noire × texture = noir
- if(m.envMapIntensity!==undefined)m.envMapIntensity=1}
+ if(m.envMapIntensity!==undefined)m.envMapIntensity=.35}
 
 // ---------- pieds au sol : on suit les VRAIS sommets de la peau des pieds (pas seulement les os) ----------
 function installerSol(root){
@@ -187,7 +187,7 @@ function installerSol(root){
   const C=(at,i,k)=>k===0?at.getX(i):k===1?at.getY(i):k===2?at.getZ(i):at.getW(i); // getComponent n'existe pas dans three r147
   for(let i=0;i<si.count;i++){let fw=0,lw=0,rw=0; // poids total sur les os du pied (pied + orteils) : une semelle à plat est partagée entre pied et orteils, l'ancien test (un seul os > 50 %) l'ignorait et le personnage flottait à l'arrêt
    for(let k=0;k<4;k++){const w=C(sw,i,k),b=bs[C(si,i,k)];if(w>0&&pieds.has(b)){fw+=w;if(/left/i.test(cle(b.name)))lw+=w;else rw+=w}}
-   if(fw>.35){idx.push(i);gs.push(lw>=rw?1:0)}}
+   if(fw>.35){idx.push(i);gs.push(lw>=rw?1:0)}}if(idx.length>80){const st=Math.ceil(idx.length/80),i2=[],g2=[];for(let q=0;q<idx.length;q+=st){i2.push(idx[q]);g2.push(gs[q])}idx.length=0;gs.length=0;idx.push(...i2);gs.push(...g2)}
   if(idx.length)lots.push({m:o,idx,gs})});
  if(!lots.length)return null;
  const v=new THREE.Vector3();
@@ -580,7 +580,7 @@ PERSO.update=function(P,dt){
  if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,2.4)*CFG.cadenceMarche;
  if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  if(A.idle)A.idle.timeScale=1;
- PERSO.mixer.update(dt);
+ PERSO.mixer.update(dt);try{if(!PERSO._arms){const b=n=>PERSO.model&&PERSO.model.getObjectByProperty?null:null;const f=k=>{let r=null;PERSO.model.traverse(o=>{if(!r&&o.isBone&&cle(o.name).toLowerCase()===k)r=o});return r};PERSO._arms=[f('leftarm'),f('rightarm')]}if(PERSO._arms[0])PERSO._arms[0].rotateZ(.13);if(PERSO._arms[1])PERSO._arms[1].rotateZ(-.13)}catch(_){}
  const wiS=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,1):0; // 0 en mouvement → 1 à l'arrêt complet
  // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
  try{

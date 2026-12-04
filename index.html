@@ -117,7 +117,7 @@ const c01=x=>x<0?0:x>1?1:x;
 const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016,moon:0,dip:1}; // moon = 1 quand la lumière principale est la lune · dip = 1 → 0 → 1 pendant le fondu soleil↔lune (les ombres s'effacent puis reviennent)
 const NIGHT_SH_I=.22; // intensité MINIMALE de la lune (celle qui porte les ombres la nuit) : plus haut = ombres de nuit plus marquées (mais nuit plus claire)
 const NUIT_LITE=!/nuitnormale/i.test(location.hash+location.search);let NIGHT_K=1; /* NUIT_LITE : nuit allégée (fluidité) : ajoute #nuitnormale a l'adresse pour revenir au rendu d'origine */ // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
-if(IS_MOBILE){scene.fog.near=200;scene.fog.far=550;cam.far=600;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
+if(IS_MOBILE){scene.fog.near=150;scene.fog.far=400;cam.far=450;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
 const ENV_GAP=IS_MOBILE?10.0:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
 const WIN={value:0};
 let SKYREADY=false,SKY_TEX=null,ENVIMG=null,ENVCV=null,ENVTEX=null,ENVRT=null,ENVSM=null,PM=null;
@@ -537,7 +537,7 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[1024,48,1]:[2048,110,1]]; // [carte, rayon en m, 1] : 110 m autour du joueur (avant : 60 m) avec le même niveau de détail → les ombres existent déjà bien plus loin devant lui, elles n'apparaissent plus « en avançant »
+const SH_T=[IS_MOBILE?[1024,40,1]:[2048,110,1]]; // [carte, rayon en m, 1] : 110 m autour du joueur (avant : 60 m) avec le même niveau de détail → les ombres existent déjà bien plus loin devant lui, elles n'apparaissent plus « en avançant »
  // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
@@ -555,7 +555,7 @@ let LOD_D=IS_MOBILE?155:340;const LOD_H=30; // LOD : au-delà de LOD_D m, les b�
 function bldBoxes(t,all){const a=t.px.instanceMatrix.array,pb=t.pb;for(let i=0,n=t.bs.length;i<n;i++){const o=i*16;if(all){a[o]=pb[o];a[o+5]=pb[o+5];a[o+10]=pb[o+10]}else{a[o]=a[o+5]=a[o+10]=0}}t.px.instanceMatrix.needsUpdate=true}
 function bldReset(t){if(!t.bm)return;const bs=t.bs,bm=t.bm;for(let i=0;i<bs.length;i++)if(bs[i]){bs[i]=0;if(bm[i])bm[i].visible=true}t.nb=0}
 function setLod(t,on){if(on){if(t.bm){bldReset(t);bldBoxes(t,true)}for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false;if(t.bm)bldBoxes(t,false)}}
-const TC_NEAR=IS_MOBILE?70:150,TC_SHADOW=IS_MOBILE?75:450,TC_HYST=25;
+const TC_NEAR=IS_MOBILE?60:150,TC_SHADOW=IS_MOBILE?65:450,TC_HYST=25;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
 function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}else if(t.bm&&t.nb){bldReset(t);bldBoxes(t,false);t.px.visible=false}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
@@ -2010,7 +2010,7 @@ perfApply();
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
 function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
- const tgt=(SHADOWS&&!TOD.moon)?1:0; // ombres actives le jour uniquement, désactivées la nuit
+ const tgt=(SHADOWS&&!TOD.moon&&!(IS_MOBILE&&PERF.lvl>=5))?1:0; // ombres actives le jour uniquement, désactivées la nuit ou au palier 5
  SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
  const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
  _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
@@ -2061,7 +2061,7 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
  else{return}
  todStep(dt,now);perfStep(raw,now);
  INTERIORS.api.light(sun,hemi);sunSplit(dt);
- {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl+(DIAG?' · pic '+Math.round(_mF*1000)+'ms (perso '+Math.round(_mP)+' · ville '+Math.round(_mC)+' · rendu '+Math.round(_mR)+(_mS?' · ombre recalculée':'')+')':'');_mF=_mP=_mC=_mR=_mS=0}}const shWant=SHADOWS&&!TOD.moon&&SHS>.01; // ombres le jour uniquement
+ {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl+(DIAG?' · pic '+Math.round(_mF*1000)+'ms (perso '+Math.round(_mP)+' · ville '+Math.round(_mC)+' · rendu '+Math.round(_mR)+(_mS?' · ombre recalculée':'')+')':'');_mF=_mP=_mC=_mR=_mS=0}}const shWant=SHADOWS&&!TOD.moon&&!(IS_MOBILE&&PERF.lvl>=5)&&SHS>.01; // ombres le jour uniquement (coupées au palier 5 si FPS < 18)
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
  const _c0=_pn();tlTick(now);tileCull();bldLodStep();shAdapt();const _sr=shadowRefresh(shWant,now);r.shadowMap.needsUpdate=_sr;updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);if(DIAG){_mC=Math.max(_mC,_pn()-_c0);if(_sr)_mS=1}
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;const _r0=_pn();try{r.render(scene,cam);if(DIAG)_mR=Math.max(_mR,_pn()-_r0)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
