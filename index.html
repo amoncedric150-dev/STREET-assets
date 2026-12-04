@@ -86,7 +86,7 @@ const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR
 const sunFill=new THREE.DirectionalLight(0xfff0d8,0);sunFill.position.copy(sun.position);sunFill.target=sun.target;scene.add(sunFill); // 2e lumière SANS ombre : elle porte la part du soleil qui n'est pas ombrée → l'ombre apparaît / disparaît en fondu au lieu de claquer
 let SHS=0,_ssI=-1,_ssB=0; // SHS = intensité des ombres (0 → 1)
 {const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
-let SHADOWS=(!IS_MOBILE&&!MODESUR&&!/sansombre/i.test(location.hash+location.search))||/ombres/i.test(location.hash+location.search); // ombres désactivées par défaut sur mobile (Safari) : le bouton « Ombres » permet de les activer
+let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres actives le jour uniquement (désactivées la nuit)
 function applyShadows(){r.shadowMap.enabled=SHADOWS;sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
@@ -117,8 +117,8 @@ const c01=x=>x<0?0:x>1?1:x;
 const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016,moon:0,dip:1}; // moon = 1 quand la lumière principale est la lune · dip = 1 → 0 → 1 pendant le fondu soleil↔lune (les ombres s'effacent puis reviennent)
 const NIGHT_SH_I=.22; // intensité MINIMALE de la lune (celle qui porte les ombres la nuit) : plus haut = ombres de nuit plus marquées (mais nuit plus claire)
 const NUIT_LITE=!/nuitnormale/i.test(location.hash+location.search);let NIGHT_K=1; /* NUIT_LITE : nuit allégée (fluidité) : ajoute #nuitnormale a l'adresse pour revenir au rendu d'origine */ // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
-if(IS_MOBILE){scene.fog.near=180;scene.fog.far=680;cam.far=780;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
-const ENV_GAP=IS_MOBILE?6.0:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
+if(IS_MOBILE){scene.fog.near=140;scene.fog.far=480;cam.far=520;cam.updateProjectionMatrix()} // mobile : horizon plus court (moins de bâtiments lointains à dessiner)
+const ENV_GAP=IS_MOBILE?10.0:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
 const WIN={value:0};
 let SKYREADY=false,SKY_TEX=null,ENVIMG=null,ENVCV=null,ENVTEX=null,ENVRT=null,ENVSM=null,PM=null;
 const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
@@ -537,7 +537,7 @@ let box0=null,s0=1,uf=1,MAP=null,selBox=null;
 // 2) les tuiles très lointaines (> TC_SHADOW m) ne projettent plus d'ombre (leurs meshes restent affichés normalement)
 // ===== Ombres adaptatives (mobile) : l'appareil mesure sa fluidité et allège les ombres tout seul si besoin, sans saccade ni clignotement =====
 // [taille de la carte d'ombre, rayon couvert autour du joueur (m), recalcul toutes les N images (toujours 1 : ombre recalculée à chaque image)]
-const SH_T=[IS_MOBILE?[1024,90,1]:[2048,110,1]]; // [carte, rayon en m, 1] : 110 m autour du joueur (avant : 60 m) avec le même niveau de détail → les ombres existent déjà bien plus loin devant lui, elles n'apparaissent plus « en avançant »
+const SH_T=[IS_MOBILE?[1024,55,1]:[2048,110,1]]; // [carte, rayon en m, 1] : 110 m autour du joueur (avant : 60 m) avec le même niveau de détail → les ombres existent déjà bien plus loin devant lui, elles n'apparaissent plus « en avançant »
  // mobile : carte 1024, 55 m autour du joueur, recalcul 1 image sur 2 // une seule qualité : plus aucune baisse automatique (c'est elle qui faisait sauter les ombres)
 let SH_Q=-1,SH_N=2048,SH_R=90,SH_K=1,_shF=0,_ftE=0,_ftT=0,_ftN=0;
 function shApply(q){SH_Q=q;const t=SH_T[q];SH_N=t[0];SH_R=t[1];SH_K=t[2];const sc=sun.shadow.camera;sc.left=sc.bottom=-SH_R;sc.right=sc.top=SH_R;sc.updateProjectionMatrix();
@@ -551,11 +551,11 @@ function bootSet(t,p){const m=document.getElementById('bootM'),b=document.getEle
 function bootHide(){if(_bootDone)return;_bootDone=true;const e=document.getElementById('boot');if(!e)return;e.style.opacity=0;e.style.pointerEvents='none';setTimeout(()=>e.remove(),900)}
 const TILEG=[];                      // {g:groupe, cast:[meshes], vis:bool, sh:bool, bld:[bâtiments], px:boîtes lointaines, lod:bool}
 let TILECULL=false,_shOn=true,_shFlush=0,LODBOX=null,LODMAT=null;
-const LOD_D=IS_MOBILE?260:340,LOD_H=40; // LOD : au-delà de LOD_D m, les bâtiments d'une tuile sont remplacés par de simples boîtes (12 triangles chacune)
+const LOD_D=IS_MOBILE?190:340,LOD_H=40; // LOD : au-delà de LOD_D m, les bâtiments d'une tuile sont remplacés par de simples boîtes (12 triangles chacune)
 function bldBoxes(t,all){const a=t.px.instanceMatrix.array,pb=t.pb;for(let i=0,n=t.bs.length;i<n;i++){const o=i*16;if(all){a[o]=pb[o];a[o+5]=pb[o+5];a[o+10]=pb[o+10]}else{a[o]=a[o+5]=a[o+10]=0}}t.px.instanceMatrix.needsUpdate=true}
 function bldReset(t){if(!t.bm)return;const bs=t.bs,bm=t.bm;for(let i=0;i<bs.length;i++)if(bs[i]){bs[i]=0;if(bm[i])bm[i].visible=true}t.nb=0}
 function setLod(t,on){if(on){if(t.bm){bldReset(t);bldBoxes(t,true)}for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false;if(t.bm)bldBoxes(t,false)}}
-const TC_NEAR=IS_MOBILE?95:150,TC_SHADOW=IS_MOBILE?300:450,TC_HYST=40;
+const TC_NEAR=IS_MOBILE?75:150,TC_SHADOW=IS_MOBILE?110:450,TC_HYST=30;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
 function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}else if(t.bm&&t.nb){bldReset(t);bldBoxes(t,false);t.px.visible=false}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
@@ -568,8 +568,9 @@ function tileCull(){
   _tcBB.min.set(cx-hx,-5,cz-hz);_tcBB.max.set(cx+hx,hy,cz+hz);
   const d=Math.hypot(Math.max(Math.abs(P.x-cx)-hx,0),Math.max(Math.abs(P.z-cz)-hz,0));
   const vis=d<TC_NEAR||_tcFC.intersectsBox(_tcBB)||(_shOn&&_tcFS.intersectsBox(_tcBB));
-  if(vis!==t.vis){t.vis=vis;t.g.visible=vis}
-  if(t.px){const want=t.lod?d>LOD_D-LOD_H:d>LOD_D+LOD_H;if(want!==t.lod){t.lod=want;setLod(t,want)}}
+   if(vis!==t.vis){t.vis=vis;t.g.visible=vis}
+   if(t.props&&t.props.length){const pv=vis&&d<(135+Math.min(35,(P.spd||0)*1.2));if(pv!==t.pvis){t.pvis=pv;for(const pr of t.props)pr.visible=pv}}
+   if(t.px){const want=t.lod?d>LOD_D-LOD_H:d>LOD_D+LOD_H;if(want!==t.lod){t.lod=want;setLod(t,want)}}
   const sh=t.sh?d<TC_SHADOW+TC_HYST:d<TC_SHADOW-TC_HYST; // hystérésis : pas d'aller-retour
   if(sh!==t.sh){t.sh=sh;for(const m of t.cast)m.castShadow=sh}}}
 
@@ -910,9 +911,11 @@ float wN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(wH(
 float wF(vec2 p){return wN(p)*0.55+wN(p*2.13+17.3)*0.30+wN(p*4.37+5.1)*0.15;}`;
 const WETFRAG=`
 vec2 wp=vUv*${ST_M.toFixed(2)};
-float wdm=(0.5+0.5*wF(wp*0.35+9.0))*${ST_WET.toFixed(2)};
-float wpd=smoothstep(${ST_PUD.toFixed(2)},${(ST_PUD+0.12).toFixed(2)},wF(wp*0.09))*${ST_WET.toFixed(2)};
-float gdist=1.0-smoothstep(3.0,16.0,length(vViewPosition));
+float vlen=length(vViewPosition);
+float wfar=1.0-smoothstep(45.0,95.0,vlen);
+float wdm=wfar>0.01?(0.5+0.5*wF(wp*0.35+9.0))*${ST_WET.toFixed(2)}*wfar:0.25;
+float wpd=wfar>0.01?smoothstep(${ST_PUD.toFixed(2)},${(ST_PUD+0.12).toFixed(2)},wF(wp*0.09))*${ST_WET.toFixed(2)}*wfar:0.0;
+float gdist=1.0-smoothstep(3.0,16.0,vlen);
 float gr=gdist>0.01?(wN(wp*70.0)*0.6+wN(wp*160.0)*0.4):0.5;
 diffuseColor.rgb*=mix(1.0,0.62,wdm)*mix(1.0,0.7,wpd);
 diffuseColor.rgb*=1.0+(gr-0.5)*${ST_GRAIN.toFixed(2)}*gdist*(1.0-wpd);
@@ -1720,7 +1723,9 @@ function buildCaps(o,info,sz){
  const tall=S.slice(Math.floor(S.length*.45)).filter(b=>b.w>=6&&b.d>=6);
  if(!tall.length)return g;
  const hx=TX*sz.x/2,hz=TZ*sz.z/2,mD=Math.max(...tall.map(b=>b.d)),R=new THREE.Matrix4(),T2=new THREE.Matrix4(),e0=sz.x*.004;
- const put=(b,x,z,th)=>{const c=src.children[b.k].clone(true);
+ const capMats=[];
+ const put=(b,x,z,th)=>{if(IS_MOBILE){const M=new THREE.Matrix4().makeTranslation(x,b.y0,z).multiply(R.makeRotationY(th)).multiply(new THREE.Matrix4().makeScale(b.w,b.h,b.d));capMats.push(M);return}
+  const c=src.children[b.k].clone(true);
   const M=new THREE.Matrix4().makeTranslation(x,b.y0,z).multiply(R.makeRotationY(th)).multiply(T2.makeTranslation(-b.cx,-b.y0,-b.cz)).multiply(b.mw);
   c.matrix.copy(M);c.matrixAutoUpdate=false;c.matrixWorldNeedsUpdate=true;c.visible=true;g.add(c)};
  const run=(from,to,place)=>{for(let r=0;r<CAP_ROWS;r++){let t=from-(r?Math.random()*mD*.5:0);const off=e0+(r?mD:0);
@@ -1730,6 +1735,7 @@ function buildCaps(o,info,sz){
  run(-hx-mD,hx+mD,(b,a,d)=>put(b,a,hz+d,flip()));    // sud
  run(-hz,hz,(b,a,d)=>put(b,-hx-d,a,q()));            // ouest
  run(-hz,hz,(b,a,d)=>put(b,hx+d,a,q()));             // est
+ if(IS_MOBILE&&capMats.length){if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}const im=new THREE.InstancedMesh(LODBOX,LODMAT,capMats.length);capMats.forEach((m,i)=>im.setMatrixAt(i,m));im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.castShadow=false;im.receiveShadow=false;im.userData.noCast=true;g.add(im)}
  return g}
 function capTextures(root){ // une texture 2048² ou 4096² pèse 21 à 85 Mo en mémoire GPU (avec ses mip-maps) : on les réduit
  const seen=new Set(),lim=(MODESUR||IS_MOBILE)?[512,256]:[1024,512];let n=0,saved=0;
@@ -1833,7 +1839,7 @@ function start(o){
  for(const[i,j]of TL){const tg=new THREE.Group();
   tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1); // miroirs alternés : les routes se raccordent
   let ex=[];if(i===0&&j===0)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);
-  {const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal&&c.name!=='Banc_GLB')cast.push(c)});const T={g:tg,cast,vis:true,sh:true,lod:false,px:null,bld:[]};
+  {const cast=[],props=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal&&c.name!=='Banc_GLB')cast.push(c);if(c.isGroup&&/^(Poubelles|Bouches|Bollards|Bancs)_GLB/.test(c.name||''))props.push(c)});const T={g:tg,cast,props,pvis:true,vis:true,sh:true,lod:false,px:null,bld:[]};
    if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
     if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}
     const im=new THREE.InstancedMesh(LODBOX,LODMAT,info.slots.length),M4=new THREE.Matrix4(),Sc=new THREE.Vector3(),Q=new THREE.Quaternion(),Ps=new THREE.Vector3();
@@ -1935,7 +1941,7 @@ function prepBenches(o,L,mpu,lax){
  let tested=0;
  for(const c of cand){if(BENCHCAND.length>=400||++tested>40000)break;
   const x0=C.x0+(c.i+.5)*C.cell,z0=C.z0+(c.j+.5)*C.cell,y0=C.YS[c.j*Dx+c.i];if(!farOK(x0,z0))continue;
-  for(let off=.9;off<=3.6;off+=.3){const x=x0-c.nx*off*U,z=z0-c.nz*off*U;
+  for(let off=1.5;off<=4.2;off+=.3){const x=x0-c.nx*off*U,z=z0-c.nz*off*U;
    if(!fp(x,z,c.nx,c.nz,y0))continue;
    if(blocked(x,z))break;
    const p={x,z,y:y0,rot:Math.atan2(c.nx,c.nz)};BENCHCAND.push(p);const k=sk(x,z);if(sg.has(k))sg.get(k).push(p);else sg.set(k,[p]);break}}
@@ -1992,9 +1998,9 @@ INTERIORS.api.attach({THREE,topAt,cityStats,scene,cam,renderer:r,P,ground,npcGro
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)};
 // ===== Objectif 60 images/s (jour ET nuit) : plafonné à 60 (écrans 120 Hz = 2× moins de travail) ; si le jeu passe sous ~50 i/s, la résolution baisse d'un palier (3 max, jamais de va-et-vient) =====
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
-const prBase=()=>Math.min(devicePixelRatio||1,1.25); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
+const prBase=()=>Math.min(devicePixelRatio||1,1.15); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(.75,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl,pr=Math.max(.65,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
@@ -2005,20 +2011,20 @@ perfApply();
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
 function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
- const tgt=SHADOWS?1:0; // ombres actives jour ET nuit : le fondu soleil↔lune est porté par l'intensité de la lumière (TOD.dip)
+ const tgt=(SHADOWS&&!TOD.moon)?1:0; // ombres actives le jour uniquement, désactivées la nuit
  SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
  const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
  _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
 // LOD par bâtiment : au-delà de LB_D mètres, un bâtiment est remplacé par sa boîte simple (la boîte est dans une InstancedMesh : 1 appel de dessin par tuile au lieu d'un par bâtiment). #sanslod pour désactiver.
-const LB_D=/sanslod/i.test(location.hash+location.search)?1e9:(MODESUR?150:(IS_MOBILE?175:330)),LB_H=30,LB_N=IS_MOBILE?260:420;let _blT=0,_blI=0;
+const LB_D=/sanslod/i.test(location.hash+location.search)?1e9:(MODESUR?100:(IS_MOBILE?120:330)),LB_H=25,LB_N=IS_MOBILE?600:700;let _blT=0,_blI=0;
 function bldLodStep(){ // traite une tranche de bâtiments par image (pas de pic de calcul)
  if(!TILECULL||!TILEG.length||!wrap||!MAP)return;
- const s=wrap.scale.x;let n=LB_N,g=TILEG.length+1;
+ const s=wrap.scale.x,sp=P.spd||0,la=Math.min(45,sp*1.5),fx=P.x+(MV.dx||0)*la,fz=P.z+(MV.dz||0)*la;let n=sp>8?Math.max(LB_N,900):LB_N,g=TILEG.length+1;
  while(n>0&&g>0){const t=TILEG[_blT];
   if(!t.bm||t.lod||!t.vis){_blT=(_blT+1)%TILEG.length;_blI=0;g--;continue}
   const sl=t.sl,bm=t.bm,bs=t.bs,pa=t.px.instanceMatrix.array,pb=t.pb,tx=t.g.position.x,tz=t.g.position.z,kx=t.g.scale.x,kz=t.g.scale.z,end=Math.min(sl.length,_blI+n);let ch=false;
   for(let i=_blI;i<end;i++){const b=bm[i];if(!b)continue;const a=sl[i];
-   const d=Math.hypot((tx+kx*a.cx)*s-P.x,(tz+kz*a.cz)*s-P.z)-.5*Math.max(a.w,a.d)*s;
+   const d=Math.hypot((tx+kx*a.cx)*s-fx,(tz+kz*a.cz)*s-fz)-.5*Math.max(a.w,a.d)*s;
    if(bs[i]){if(d<LB_D-LB_H){bs[i]=0;b.visible=true;const o=i*16;pa[o]=pa[o+5]=pa[o+10]=0;t.nb--;ch=true}}
    else if(d>LB_D&&b.visible){bs[i]=1;b.visible=false;const o=i*16;pa[o]=pb[o];pa[o+5]=pb[o+5];pa[o+10]=pb[o+10];t.nb++;ch=true}}
   n-=end-_blI;if(ch)t.px.instanceMatrix.needsUpdate=true;t.px.visible=t.nb>0;
@@ -2027,7 +2033,7 @@ function shadowRefresh(want,now){
  if(!MAP)return true;
  if(!want)return _shFlush-->0;
  if(SHC.map!==MAP){SHC.map=MAP;SHC.dirty=true}
- if(SHC.dirty||now-SHC.last>(NUIT_LITE&&TOD.moon?24:8)||(now-SHC.last>.45&&(Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*(NUIT_LITE&&TOD.moon?.45:.3)||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?2.5:.7)*DEG)))){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
+ if(SHC.dirty||now-SHC.last>(IS_MOBILE?15:8)||(now-SHC.last>(IS_MOBILE?1.2:.45)&&(Math.hypot(P.x-SHC.cx,P.z-SHC.cz)>SH_R*.33||SHV.dot(SHC.dir)<Math.cos((SH_FIXED&&SHW>.5?3.0:1.2)*DEG)))){SHC.dirty=false;SHC.cx=P.x;SHC.cz=P.z;SHC.dir.copy(SHV);SHC.last=now;return true}
  return false}
 let tPrev=performance.now()/1000,_fpsN=0,_fpsT=tPrev,_fpsEl=document.createElement('div');
 _fpsEl.style.cssText='position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:11px ui-monospace,monospace;color:#fff;background:#0007;padding:2px 6px;border-radius:6px;z-index:6;pointer-events:none';document.body.appendChild(_fpsEl);
@@ -2056,7 +2062,7 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
  else{return}
  todStep(dt,now);perfStep(raw,now);
  INTERIORS.api.light(sun,hemi);sunSplit(dt);
- {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl+(DIAG?' · pic '+Math.round(_mF*1000)+'ms (perso '+Math.round(_mP)+' · ville '+Math.round(_mC)+' · rendu '+Math.round(_mR)+(_mS?' · ombre recalculée':'')+')':'');_mF=_mP=_mC=_mR=_mS=0}}const shWant=SHADOWS&&SHS>.01; // ombres jour et nuit
+ {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl+(DIAG?' · pic '+Math.round(_mF*1000)+'ms (perso '+Math.round(_mP)+' · ville '+Math.round(_mC)+' · rendu '+Math.round(_mR)+(_mS?' · ombre recalculée':'')+')':'');_mF=_mP=_mC=_mR=_mS=0}}const shWant=SHADOWS&&!TOD.moon&&SHS>.01; // ombres le jour uniquement
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
  const _c0=_pn();tlTick(now);tileCull();bldLodStep();shAdapt();const _sr=shadowRefresh(shWant,now);r.shadowMap.needsUpdate=_sr;updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);if(DIAG){_mC=Math.max(_mC,_pn()-_c0);if(_sr)_mS=1}
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;const _r0=_pn();try{r.render(scene,cam);if(DIAG)_mR=Math.max(_mR,_pn()-_r0)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
