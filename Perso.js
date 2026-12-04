@@ -582,7 +582,7 @@ PERSO.update=function(P,dt){
  if(A.walk)A.walk.timeScale=THREE.MathUtils.clamp(vs/vW,.35,2.4)*CFG.cadenceMarche;
  if(A.run)A.run.timeScale=THREE.MathUtils.clamp(vs/vR,.5,1.3);
  if(A.idle)A.idle.timeScale=1;
- PERSO.mixer.update(dt);try{if(!PERSO._arms){const f=k=>{let r=null;PERSO.model.traverse(o=>{if(!r&&o.isBone&&cle(o.name).toLowerCase()===k)r=o});return r};PERSO._arms=[f('leftarm'),f('rightarm')]}if(PERSO._arms[0])PERSO._arms[0].rotateZ(.11);if(PERSO._arms[1])PERSO._arms[1].rotateZ(-.11)}catch(_){}
+ PERSO.mixer.update(dt);try{if(!PERSO._arms){const f=k=>{let r=null;PERSO.model.traverse(o=>{if(!r&&o.isBone&&cle(o.name).toLowerCase()===k)r=o});return r};PERSO._arms=[f('leftarm'),f('rightarm')]}const eb=(arm,ang)=>{if(!arm||!arm.parent)return;P.m.getWorldQuaternion(_ra);_rv.set(0,0,1).applyQuaternion(_ra);_rb.setFromAxisAngle(_rv,ang);arm.getWorldQuaternion(_rc);_rc.premultiply(_rb);arm.parent.getWorldQuaternion(_ra).invert();arm.quaternion.copy(_ra.multiply(_rc)).normalize();arm.updateMatrixWorld(true)};eb(PERSO._arms[0],.16);eb(PERSO._arms[1],-.16)}catch(_){}
  const wiS=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.3,1):0; // 0 en mouvement → 1 à l'arrêt complet
  // buste droit (après l'animation, avant l'affichage et le calcul des pieds)
  try{
