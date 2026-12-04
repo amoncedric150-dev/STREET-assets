@@ -139,6 +139,47 @@ function calibrer(root,holder,bones,mixer,act){
  act.setEffectiveWeight(0);
  return{avant:Math.round(e0.tilt/D),lacet:Math.round(e0.phi/D),apres:Math.round(e1.tilt/D),fait}}
 
+
+// ---------- anti-déchirure : détecte les triangles de la peau étirés à l'extrême (pointes qui « s'envolent ») et les rattache aux os de leurs voisins ----------
+// Cause typique : des sommets (bottes, bas de pantalon, veste) rattachés à un os trop lointain ou à de mauvais poids. On compare chaque arête dans la pose Idle et dans la pose d'origine : une arête devenue plus de 4 fois plus longue est une déchirure.
+function reparerPeau(root,holder,mixer,act){
+ const res={total:0,txt:[]};if(!act)return res;
+ act.setEffectiveWeight(1);act.time=0;mixer.update(0);holder.updateMatrixWorld(true);
+ root.traverse(o=>{
+  if(!o.isSkinnedMesh||!o.geometry||!o.skeleton)return;
+  const g=o.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,sw=g.attributes.skinWeight;
+  if(!pa||!si||!sw||pa.count<3)return;
+  const n=pa.count,idx=g.index?g.index.array:null,nc=idx?idx.length:n,bind=new Float32Array(3*n),pos=new Float32Array(3*n),v=new THREE.Vector3();
+  let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  for(let i=0;i<n;i++){v.fromBufferAttribute(pa,i);bind[3*i]=v.x;bind[3*i+1]=v.y;bind[3*i+2]=v.z;
+   if(v.x<mn[0])mn[0]=v.x;if(v.y<mn[1])mn[1]=v.y;if(v.z<mn[2])mn[2]=v.z;if(v.x>mx[0])mx[0]=v.x;if(v.y>mx[1])mx[1]=v.y;if(v.z>mx[2])mx[2]=v.z}
+  const sz=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);if(!(sz>0))return;
+  const poser=()=>{o.skeleton.update();for(let i=0;i<n;i++){v.set(bind[3*i],bind[3*i+1],bind[3*i+2]);if(o.applyBoneTransform)o.applyBoneTransform(i,v);else if(o.boneTransform)o.boneTransform(i,v);pos[3*i]=v.x;pos[3*i+1]=v.y;pos[3*i+2]=v.z}};
+  const d=(A,p,q)=>Math.hypot(A[3*p]-A[3*q],A[3*p+1]-A[3*q+1],A[3*p+2]-A[3*q+2]);
+  const detecter=()=>{const fl=new Uint8Array(n);let c=0;
+   for(let t=0;t+2<nc;t+=3){const tri=idx?[idx[t],idx[t+1],idx[t+2]]:[t,t+1,t+2];
+    for(let k=0;k<3;k++){const p=tri[k],q=tri[(k+1)%3],pl=d(pos,p,q);
+     if(pl>sz*.01&&pl>4*Math.max(d(bind,p,q),sz*.002)){if(!fl[p]){fl[p]=1;c++}if(!fl[q]){fl[q]=1;c++}}}}
+   return{fl,c}};
+  const corriger=fl=>{const bad=[],ok=[];for(let i=0;i<n;i++)(fl[i]?bad:ok).push(i);if(!bad.length||!ok.length)return;
+   const pas=Math.max(1,Math.ceil(ok.length*bad.length/4e7));
+   for(const b of bad){let best=-1,bd=1e30;
+    for(let k=0;k<ok.length;k+=pas){const j=ok[k],dx=bind[3*j]-bind[3*b],dy=bind[3*j+1]-bind[3*b+1],dz=bind[3*j+2]-bind[3*b+2],d2=dx*dx+dy*dy+dz*dz;if(d2<bd){bd=d2;best=j}}
+    if(best>=0){si.setXYZW(b,si.getX(best),si.getY(best),si.getZ(best),si.getW(best));sw.setXYZW(b,sw.getX(best),sw.getY(best),sw.getZ(best),sw.getW(best))}}
+   si.needsUpdate=true;sw.needsUpdate=true};
+  let premier=0,os={};
+  for(let pass=0;pass<3;pass++){
+   poser();const r=detecter();
+   if(!r.c)break;
+   if(pass===0){premier=r.c;
+    for(let i=0;i<n;i++)if(r.fl[i]){let bk=0,bw=-1;for(let k=0;k<4;k++){const w=k===0?sw.getX(i):k===1?sw.getY(i):k===2?sw.getZ(i):sw.getW(i);if(w>bw){bw=w;bk=k}}
+     const bi=bk===0?si.getX(i):bk===1?si.getY(i):bk===2?si.getZ(i):si.getW(i),b=o.skeleton.bones[bi],nm=b?cle(b.name):'?';os[nm]=(os[nm]||0)+1}
+    if(r.c>n*.05){res.txt.push((o.name||'mesh')+' : '+r.c+' (trop, ignoré)');return}}
+   corriger(r.fl)}
+  if(premier){res.total+=premier;const top=Object.keys(os).sort((a,b)=>os[b]-os[a])[0];res.txt.push((o.name||'mesh')+' : '+premier+' ['+top+']')}});
+ act.setEffectiveWeight(0);
+ return res}
+
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const BM={hips:'Hips',spine1:'Spine',spine2:'Spine1',spine3:'Spine2',neck:'Neck',head:'Head'};
 const cle=n=>{let s=String(n).replace(/^mixamorig\d*[:_]?/,'').replace(/_\d+$/,'').trim();const lo=s.toLowerCase();if(BM[lo])return BM[lo];const m=lo.match(/^([lr])\s+(.+)$/);if(m){const sd=m[1]==='l'?'Left':'Right',p=m[2];if(p==='leg')return sd+'UpLeg';if(p==='knee')return sd+'Leg';if(p==='foot')return sd+'Foot';if(p==='toes')return sd+'ToeBase';if(p==='shoulder')return sd+'Shoulder';if(p==='arm')return sd+'Arm';if(p==='forearm')return sd+'ForeArm';if(p==='hand')return sd+'Hand';const f=p.match(/^(thumb|index|middle|ring|pinky)(\d)$/);if(f)return sd+'Hand'+f[1][0].toUpperCase()+f[1].slice(1)+f[2]}return s};
@@ -575,7 +616,10 @@ PERSO.startLoad=function(){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-   try{const c=calibrer(root,holder,bones,mixer,PERSO.actions.idle||Object.values(PERSO.actions)[0]);PERSO.calib=c;if(c)status('Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)')+' · animations : '+(CFG._direct?'copie directe':'recalage calculé'),9000)}catch(e){warn('calibrage',e)}
+   {const a0=PERSO.actions.idle||Object.values(PERSO.actions)[0];let c=null,rp=null;
+    try{c=calibrer(root,holder,bones,mixer,a0);PERSO.calib=c}catch(e){warn('calibrage',e)}
+    try{rp=reparerPeau(root,holder,mixer,a0)}catch(e){warn('anti-déchirure',e)}
+    status((c?'Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)')+' · ':'')+'animations : '+(CFG._direct?'copie directe':'recalage calculé')+' · peau : '+(rp&&rp.total?rp.total+' sommets déchirés réparés ['+rp.txt.join(' ; ')+']':'aucun sommet déchiré'),12000)}
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
