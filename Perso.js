@@ -33,7 +33,7 @@ const CFG={
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
  redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
  ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
- doigtsRepos:true,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
+ doigtsRepos:false,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.25,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.45,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
@@ -467,7 +467,7 @@ PERSO.startLoad=function(){
     const ms=[].concat(o.material);
     ms.forEach(m=>{
      if(!m)return;
-     eclairer(m);
+     eclairer(m);if(!/lash|hair|cil/i.test(m.name||'')){m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1}
      for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?1024:512;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
@@ -595,7 +595,7 @@ PERSO.update=function(P,dt){
   else{P.m.updateMatrixWorld(true);
    if(PERSO.legs===undefined)PERSO.legs=trouverJambes(PERSO.model);
    const J=PERSO.legs;
-   if(J){if(!PERSO._pin&&wi>.95&&!J.some(L=>L.stop&&!L.done)){J.forEach(L=>{L.on=true});planter(J,P);PERSO._pin=true;PERSO._stopOn=false}
+   if(J){if(!PERSO._pin&&wi>.99&&!J.some(L=>L.stop&&!L.done)){J.forEach(L=>{L.on=true});planter(J,P);PERSO._pin=true;PERSO._stopOn=false}
     if(PERSO._pin){const w=THREE.MathUtils.smoothstep(wi,.5,1);
      let g=[0,0];try{if(PERSO.sol){const d=PERSO.sol.deux(),y0=P.m.position.y+CFG.contactSol;g=[THREE.MathUtils.clamp(d[0]-y0,0,.03),THREE.MathUtils.clamp(d[1]-y0,0,.03)]}}catch(e){} // hauteur dont chaque pied flotte au-dessus du sol (au plus 3 cm)
      J.forEach((L,i)=>{if(!L.stop)jambe(L,w,P,g[i])});P.m.updateMatrixWorld(true)}}}}}catch(e){warn('pieds plantés',e)}
