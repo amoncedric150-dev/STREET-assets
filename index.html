@@ -1847,12 +1847,11 @@ function start(o){
  const TL=[];for(let i=-cc;i<=cc;i++)for(let j=-cc;j<=cc;j++)TL.push([i,j]);EXTRA.forEach(e=>TL.push(e));BENCHSET=new Set();
  const mi=Math.min(...TL.map(t=>t[0])),Mi=Math.max(...TL.map(t=>t[0])),mj=Math.min(...TL.map(t=>t[1])),Mj=Math.max(...TL.map(t=>t[1]));
  TX=Mi-mi+1;TZ=Mj-mj+1;const ci=(mi+Mi)/2,cj=(mj+Mj)/2; // ville recentrée sur l'origine
-  const firstEx=TL.findIndex(q=>Math.abs(q[0])>cc||Math.abs(q[1])>cc);
-  for(let ti=0;ti<TL.length;ti++){const[i,j]=TL[ti],tg=new THREE.Group(),in3x3=Math.abs(i)<=cc&&Math.abs(j)<=cc;
+  for(let ti=0;ti<TL.length;ti++){const[i,j]=TL[ti],tg=new THREE.Group(),isEx=NEW_BLDS.length&&EXTRA.some(q=>q[0]===i&&q[1]===j);
    tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1); // miroirs alternés : les routes se raccordent
-   let ex=[],nbm=null;if(in3x3&&NEW_BLDS.length){const r=fillNewTile(tg,o,info,ti);ex=r.extra||[];nbm=r.bm}else if(ti===firstEx)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);
+   let ex=[],nbm=null;if(i===0&&j===0)tg.add(o);else if(isEx){const r=fillNewTile(tg,o,info,ti);ex=r.extra||[];nbm=r.bm}else ex=fillTile(tg,o,info)||[];wrap.add(tg);
   {const cast=[],props=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal&&c.name!=='Banc_GLB')cast.push(c);if(c.isGroup&&/^(Poubelles|Bouches|Bollards|Bancs)_GLB/.test(c.name||''))props.push(c)});const T={g:tg,cast,props,pvis:true,vis:true,sh:true,lod:false,px:null,bld:[]};
-    if(info){try{const par=nodeAt((ti===firstEx||(i===0&&j===0&&!NEW_BLDS.length))?o:tg.children[0],info.path);T.bld=nbm?ex:info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
+    if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=nbm?ex:info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
      if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshStandardMaterial({color:0x101318,roughness:.35,metalness:.25,envMapIntensity:.9})}
      const im=new THREE.InstancedMesh(LODBOX,LODMAT,info.slots.length),M4=new THREE.Matrix4(),Sc=new THREE.Vector3(),Q=new THREE.Quaternion(),Ps=new THREE.Vector3();
      info.slots.forEach((a,n)=>{M4.compose(Ps.set(a.cx,a.y0,a.cz),Q,Sc.set(a.w,a.h,a.d));im.setMatrixAt(n,M4)});im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.visible=false;im.castShadow=false;im.receiveShadow=false;im.name='LOD_boites';im.userData.decal=true;tg.add(im);T.px=im;T.sl=info.slots;T.bm=nbm||info.slots.map(a=>par.children[a.k]);T.bs=new Uint8Array(info.slots.length);T.nb=0;T.pb=im.instanceMatrix.array.slice();bldBoxes(T,false)}catch(e){console.warn('LOD',e)}}
@@ -2011,7 +2010,7 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,1.15); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:IS_MOBILE?1:0,ema:0,cool:0,warm:performance.now()/1000+4},PERF_K=[1,.9,.8,.7,.6,.52],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?[260,220,190,160,135,115][l]:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){LB_D=[95,85,78,70,64,58][l];LOD_D=[175,160,145,135,125,115][l]}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl,pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?[260,220,190,160,135,115][l]:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){if(typeof LB_D!=='undefined')LB_D=[95,85,78,70,64,58][l];if(typeof LOD_D!=='undefined')LOD_D=[175,160,145,135,125,115][l]}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
