@@ -442,11 +442,13 @@ PERSO.startLoad=function(){
   const root=gltf.scene||gltf;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
-  // redressement automatique si le modèle est Z-up (comme Principal1.glb) + mesure réelle sur les sommets skinnés
+  // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
   holder.updateMatrixWorld(true);
-  {let hb=null,tp=null;root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(k==='hips')hb=o;else if(k==='head'||k==='neck')tp=o}});
+  {let hb=null,tp=null,lf=null,lt=null;root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(k==='hips')hb=o;else if(k==='head'||k==='neck')tp=o;else if(k==='leftfoot')lf=o;else if(k==='lefttoebase')lt=o}});
    if(hb&&tp){const vh=new THREE.Vector3(),vt=new THREE.Vector3();hb.getWorldPosition(vh);tp.getWorldPosition(vt);vt.sub(vh);
-    if(Math.abs(vt.z)>Math.abs(vt.y)){const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(vt.z>0?-Math.PI/2:Math.PI/2,Math.PI,0,'YXZ'));root.quaternion.premultiply(q);holder.updateMatrixWorld(true)}}}
+    if(vt.lengthSq()>1e-6){vt.normalize();if(vt.y<.95){const q=new THREE.Quaternion().setFromUnitVectors(vt,new THREE.Vector3(0,1,0));root.quaternion.premultiply(q);holder.updateMatrixWorld(true)}}}
+   if(lf&&lt){const vf=new THREE.Vector3(),vt2=new THREE.Vector3();lf.getWorldPosition(vf);lt.getWorldPosition(vt2);vt2.sub(vf);vt2.y=0;
+    if(vt2.lengthSq()>1e-6){const ang=Math.atan2(vt2.x,vt2.z);if(Math.abs(ang)>.1){root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-ang));holder.updateMatrixWorld(true)}}}}
   const skinnedBox=()=>{let mnY=1e9,mxY=-1e9;const vv=new THREE.Vector3();holder.updateMatrixWorld(true);
    root.traverse(o=>{if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;if(o.skeleton)o.skeleton.update();
     const pa=o.geometry.attributes.position,st=Math.max(1,Math.floor(pa.count/600));
@@ -510,9 +512,9 @@ PERSO.startLoad=function(){
    PERSO.cur.play();
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
    PERSO.ready=true};
-  return Promise.all(noms.map(k=>charger(fbx,CFG.anims[k])
+  return noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
-   .catch(e=>warn('animation',k,e.message))))
+   .catch(e=>warn('animation',k,e.message))),Promise.resolve())
    .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});

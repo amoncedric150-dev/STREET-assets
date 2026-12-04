@@ -42,7 +42,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/meshopt_decoder.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
-<script src="Perso.js?v=28"></script>
+<script src="Perso.js?v=29"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -1854,7 +1854,7 @@ function start(o){
  msg.textContent=MAP.free?'Aucune zone marchable détectée : essaie Échelle − / +':'BANCS : '+BENCHPLACED+' posés ['+BENCHDIAG+'] · POUBELLES : '+NBIN+' posées (GLB '+(3-BINFB.length)+'/3'+(BINFB.length?', non chargés n°'+BINFB.join(','):'')+') · BOLLARDS : '+NBOL+' ['+BOLDIAG+'] · FEUX TRICOLORES : '+NTL+' ['+TLDIAG+'] · BOUCHES D\'INCENDIE : '+NHYD+' (GLB '+HYDGLB.filter(Boolean).length+'/2) — Joystick = marcher · glisse = caméra · 2 doigts = zoom caméra · arbres masqués : '+NT+' · objets supprimés : '+ND+' · invisibles retirés : '+NP+' · lampes : '+LAMPS.length+' ('+LH+') · fenêtres : '+NWIN+' · trottoirs : '+NS+' · goudron : '+NA+' · blocs : '+TL.length+' · auvents : '+NAW+' · lignes : '+NM+' · lampadaires GLB : '+NLP+'/'+LPOS.length+' (dont '+NFILL+' ajoutés) · poubelles : '+NBIN+' ['+BINDIAG+' · GLB chargés '+(3-BINFB.length)+'/3'+(BINFB.length?' · non chargés n°'+BINFB.join(','):'')+'] · bouches d\'incendie : '+NHYD+' ['+HYDDIAG+']';
  TILECULL=true;tileCull();const T_C0=performance.now();try{r.compile(scene,cam)}catch(e){}const T_C1=performance.now();
   msg.textContent+=' · ⏱ ville reçue à '+((window.__tDL||0)/1000).toFixed(1)+' s · construction '+((T_C0-T_ST)/1000).toFixed(1)+' s · compilation '+((T_C1-T_C0)/1000).toFixed(1)+' s · total '+(T_C1/1000).toFixed(1)+' s';
-  bootSet('Prêt !',1);setTimeout(bootHide,100);
+  if(window.PERSO&&PERSO.startLoad){bootSet('Chargement du personnage…',.94);Promise.race([PERSO.startLoad(),new Promise(res=>setTimeout(res,90000))]).then(()=>{bootSet('Prêt !',1);setTimeout(bootHide,100)})}else{bootSet('Prêt !',1);setTimeout(bootHide,100)}
   setTimeout(()=>msg.style.opacity=0,15000)}
 // ===== Bancs de parc : sur les trottoirs, jamais partout =====
 // Règles : 2 bancs max par tuile · 2 tuiles vides entre deux tuiles à bancs · le banc est entièrement sur le trottoir (marge libre tout autour), dossier côté bâtiments, assise tournée vers la rue
@@ -1984,7 +1984,7 @@ function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dan
  grp.traverse(n=>{n.updateMatrix();n.matrixAutoUpdate=false});
  tg.add(grp);BENCHPLACED+=pick.length}
 const BENCHP=loadBenchModel();
-const PRELOAD=Promise.all([BENCHP,loadLampModels(),loadBinModels(),loadHydrantModels(),loadTrafficModels(),loadBollardModel(),(window.PERSO&&PERSO.startLoad)?PERSO.startLoad():Promise.resolve()]); // + le personnage : l'écran de chargement attend qu'il soit prêt (30 s max), il apparaît donc en même temps que la ville; // téléchargés EN PARALLÈLE de la ville (avant : on attendait la ville, puis eux)
+const PRELOAD=Promise.all([BENCHP,loadLampModels(),loadBinModels(),loadHydrantModels(),loadTrafficModels(),loadBollardModel()]); // + le personnage : l'écran de chargement attend qu'il soit prêt (30 s max), il apparaît donc en même temps que la ville; // téléchargés EN PARALLÈLE de la ville (avant : on attendait la ville, puis eux)
 tryLoad([R2+'new_york_city.glb',base+'Models/new_york_city.glb'],g=>{window.__tDL=performance.now();bootSet('Construction de la ville…',.9);bootSet('Chargement des lampadaires…',.92);Promise.race([PRELOAD,new Promise(res=>setTimeout(res,30000))]).then(()=>Promise.race([BENCHP,new Promise(res=>setTimeout(res,2500))])).then(()=>requestAnimationFrame(()=>setTimeout(()=>{try{start(g.scene)}catch(err){bootHide();console.error(err);msg.style.opacity=1;msg.textContent='Erreur : '+err.message}},40)))},u=>{msg.textContent='Erreur de chargement : '+u;bootHide()},
  e=>{if(e.total){const p=Math.round(e.loaded/e.total*100);msg.textContent='Chargement New York '+p+'%';bootSet('Chargement de la ville… '+p+' %',p/100*.85)}});
 
