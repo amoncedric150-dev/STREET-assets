@@ -120,8 +120,9 @@ function relQ(o,root,out){
 // (avant : elle était relue à chaque chargement de clip, donc pendant que « idle » jouait déjà → bras repliés dans le dos)
 function relever(root,bones){
  root.updateMatrixWorld(true);
+ const ref=root.parent||root; // repère du holder : il INCLUT le redressement du modèle (sinon un FBX exporté couché reste animé « couché »)
  const m=new Map();
- bones.forEach(b=>m.set(b,{W:relQ(b,root,new THREE.Quaternion()),P:relQ(b.parent,root,new THREE.Quaternion())}));
+ bones.forEach(b=>m.set(b,{W:relQ(b,ref,new THREE.Quaternion()),P:relQ(b.parent,ref,new THREE.Quaternion())}));
  return m}
 function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
  // Formule : q_cible = Pcible⁻¹ · Psource · q_source · Wsource⁻¹ · Wcible
@@ -544,13 +545,14 @@ PERSO.startLoad=function(){
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
-   PERSO.ready=true};
+   PERSO.holder.visible=false;PERSO._fr=0;PERSO.ready=true};
   return texturesPretes(root,8000).then(()=>{reduireTextures(root)}).then(()=>pause(150)).then(()=>noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o);libererSource(o);if(k==='idle')montrer()})
    .catch(e=>warn('animation',k,e.message))),Promise.resolve()))
    .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} 
  status('Personnage : '+e.message,20000)});
+ return PERSO.pret; // l'écran de chargement attend CETTE promesse : sans ce return, #boot disparaissait tout de suite et le personnage arrivait après
 };
 
 // ---------- à appeler à chaque image ----------
@@ -563,6 +565,7 @@ PERSO.ombre=function(on,g,kx,kz,op){
 
 PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
+ PERSO._fr++;if(PERSO._fr===5)PERSO.holder.visible=true; // visible à partir de la 5e image (même si le calage du sol échoue)
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0,keys=Object.keys(A);
  // le jeu lisse déjà l'accélération et le freinage (inertie) : l'animation suit donc la VRAIE vitesse du corps, sans retard au freinage (sinon les jambes continuent de courir alors que le corps ralentit = pieds qui glissent)
@@ -666,7 +669,7 @@ PERSO.update=function(P,dt){
   const ecart=THREE.MathUtils.clamp(bUse+PERSO.base-CFG.contactSol,-.3,.3);
   const arret=(wantK==='idle');
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
-  PERSO.base-=ecart*(1-Math.exp(-r*dt));
+  PERSO.base-=ecart*(PERSO._fr<=4?1:(1-Math.exp(-r*dt))); // 3 premières images : calage immédiat sur le sol (plus de « chute » à l'apparition)
   PERSO.model.position.y=PERSO.base+bob;
   // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
   // 1) chaque pied dont la semelle approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol) · un pied enfoncé dans le sol est remonté
