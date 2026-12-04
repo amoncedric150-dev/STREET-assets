@@ -106,6 +106,38 @@ function libererSource(src){ // un FBX d'animation n'est plus utile une fois les
  try{src.traverse(o=>{if(o.geometry&&o.geometry.dispose)o.geometry.dispose();
   if(o.material)[].concat(o.material).forEach(m=>{if(!m)return;for(const k of TEXS){const tx=m[k];if(tx){if(tx.image)libererImage(tx.image);if(tx.dispose)tx.dispose()}}if(m.dispose)m.dispose()})})}catch(_){}}
 
+
+// ---------- calibrage d'orientation : on MESURE la vraie pose (Idle) et on redresse le corps s'il reste couché / de travers après le retarget ----------
+// Le défaut vient d'une différence de repère entre la pose de repos du FBX et celle des animations : il se corrige en tournant l'os « Hips » d'une rotation fixe (dans son repère local), pour TOUTES les animations.
+const _Y=new THREE.Vector3(0,1,0);
+function fixHanches(clip,hips,E){ // pistes de rotation du bassin : q ← q · E
+ const t=clip.tracks.find(t=>t.name===hips.name+'.quaternion');if(!t)return;
+ const v=t.values,a=new THREE.Quaternion();
+ for(let j=0;j<v.length;j+=4){a.set(v[j],v[j+1],v[j+2],v[j+3]).multiply(E).normalize();v[j]=a.x;v[j+1]=a.y;v[j+2]=a.z;v[j+3]=a.w}}
+function calibrer(root,holder,bones,mixer,act){
+ const B={};bones.forEach(b=>{B[cle(b.name).toLowerCase()]=b});
+ const hips=B.hips,head=B.head||B.neck,lu=B.leftupleg,ru=B.rightupleg;
+ if(!hips||!head||!lu||!ru||!act)return null;
+ const mesure=()=>{ // pose Idle à t = 0 : « haut du corps » et « côté gauche » dans le repère du holder
+  act.setEffectiveWeight(1);act.time=0;mixer.update(0);holder.updateMatrixWorld(true);
+  const H=new THREE.Vector3(),T=new THREE.Vector3(),L=new THREE.Vector3(),R=new THREE.Vector3();
+  hips.getWorldPosition(H);head.getWorldPosition(T);lu.getWorldPosition(L);ru.getWorldPosition(R);
+  const u=T.sub(H),l=L.sub(R);if(u.lengthSq()<1e-10||l.lengthSq()<1e-10)return null;
+  u.normalize();l.addScaledVector(u,-l.dot(u));if(l.lengthSq()<1e-10)return null;l.normalize();return{u,l}};
+ const ecart=m=>{const Rt=new THREE.Quaternion().setFromUnitVectors(m.u,_Y),l2=m.l.clone().applyQuaternion(Rt);l2.y=0;
+  return{tilt:m.u.angleTo(_Y),phi:l2.lengthSq()>1e-8?Math.atan2(-l2.z,l2.x):0,Rt}};
+ const m0=mesure();if(!m0){act.setEffectiveWeight(0);return null}
+ const e0=ecart(m0),D=Math.PI/180;let e1=e0,fait=false;
+ if(e0.tilt>20*D||Math.abs(e0.phi)>46*D){ // clairement couché ou de travers (une légère inclinaison naturelle de l'Idle n'est pas touchée)
+  const Rf=new THREE.Quaternion().setFromAxisAngle(_Y,Math.abs(e0.phi)>46*D?-e0.phi:0).multiply(e0.Rt);
+  const Hq=hips.getWorldQuaternion(new THREE.Quaternion()),E=Hq.clone().invert().multiply(Rf).multiply(Hq).normalize();
+  fixHanches(act.getClip(),hips,E);
+  const m1=mesure();e1=m1?ecart(m1):e0;
+  if(m1&&e1.tilt+Math.abs(e1.phi)<e0.tilt+Math.abs(e0.phi)){PERSO.hipsFix=E;PERSO.hipsBone=hips;fait=true}
+  else{fixHanches(act.getClip(),hips,E.clone().invert());e1=e0}} // la correction n'améliore rien : on l'annule
+ act.setEffectiveWeight(0);
+ return{avant:Math.round(e0.tilt/D),lacet:Math.round(e0.phi/D),apres:Math.round(e1.tilt/D),fait}}
+
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const BM={hips:'Hips',spine1:'Spine',spine2:'Spine1',spine3:'Spine2',neck:'Neck',head:'Head'};
 const cle=n=>{let s=String(n).replace(/^mixamorig\d*[:_]?/,'').replace(/_\d+$/,'').trim();const lo=s.toLowerCase();if(BM[lo])return BM[lo];const m=lo.match(/^([lr])\s+(.+)$/);if(m){const sd=m[1]==='l'?'Left':'Right',p=m[2];if(p==='leg')return sd+'UpLeg';if(p==='knee')return sd+'Leg';if(p==='foot')return sd+'Foot';if(p==='toes')return sd+'ToeBase';if(p==='shoulder')return sd+'Shoulder';if(p==='arm')return sd+'Arm';if(p==='forearm')return sd+'ForeArm';if(p==='hand')return sd+'Hand';const f=p.match(/^(thumb|index|middle|ring|pinky)(\d)$/);if(f)return sd+'Hand'+f[1][0].toUpperCase()+f[1].slice(1)+f[2]}return s};
@@ -532,6 +564,7 @@ PERSO.startLoad=function(){
   const mixer=new THREE.AnimationMixer(root);
   const ajouter=(k,clip,src)=>{if(!clip)return;
    const rc=retarget(clip,bones,k,src,root,REST);
+   if(PERSO.hipsFix&&PERSO.hipsBone)fixHanches(rc,PERSO.hipsBone,PERSO.hipsFix); // même redressement que l'Idle pour la marche et la course
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
    if(k==='walk'||k==='run'){try{PERSO.bob=PERSO.bob||{};PERSO.bob[k]=courbeRebond(clip,src,PERSO.hipsH);log('rebond',k,PERSO.bob[k]?(PERSO.bob[k].pp*100).toFixed(1)+' cm':'aucun')}catch(e){warn('rebond',e)}}
    if(k==='walk'||k==='run'){try{PERSO.cont=PERSO.cont||{};PERSO.cont[k]=phasesContact(rc,root,holder,bones)}catch(e){warn('appuis de pied',e)}}
@@ -540,6 +573,7 @@ PERSO.startLoad=function(){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
+   try{const c=calibrer(root,holder,bones,mixer,PERSO.actions.idle||Object.values(PERSO.actions)[0]);PERSO.calib=c;if(c)status('Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)'),9000)}catch(e){warn('calibrage',e)}
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
