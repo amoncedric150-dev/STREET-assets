@@ -427,13 +427,14 @@ PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage 
 
 // On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
 function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
- if(pret||Date.now()-t0>90000)setTimeout(ok,600);else setTimeout(w,400)})()})}
+ if(pret||Date.now()-t0>90000)setTimeout(ok,1500);else setTimeout(w,500)})()})}
 
-PERSO.initPlayer=function(P){
- PERSO.P=P;
- // on garde le bonhomme d'origine visible tant que le GLB n'est pas prêt, et on attend que la ville soit construite (villePrete) pour ne pas saturer la mémoire Safari
- if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');PERSO._fini();return}
- villePrete().then(()=>charger(getGLTF(),CFG.modele)).then(gltf=>{
+PERSO._started=false;
+PERSO.initPlayer=function(P){PERSO.P=P;};
+PERSO.startLoad=function(){
+ const P=PERSO.P;if(!P||PERSO._started)return PERSO.pret;PERSO._started=true;
+ if(typeof THREE==='undefined'||!THREE.GLTFLoader){warn('GLTFLoader absent');PERSO._fini();return PERSO.pret}
+ charger(getGLTF(),CFG.modele).then(gltf=>{
   const root=gltf.scene;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
@@ -492,8 +493,7 @@ PERSO.initPlayer=function(P){
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
-   P.m.traverse(o=>{if(o!==P.m&&(o.isMesh||o.isSprite||o.isLine))o.visible=false});
-   P.m.add(holder); // la capsule d'origine est cachée maintenant que le GLB est prêt
+   P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur

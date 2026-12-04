@@ -524,7 +524,7 @@ function makeHuman(shirt,pants,skin){
  const legL=new THREE.Mesh(G.leg,mP),legR=new THREE.Mesh(G.leg,mP);legL.position.set(-.13,.9,0);legR.position.set(.13,.9,0);
  const armL=new THREE.Mesh(G.arm,mS),armR=new THREE.Mesh(G.arm,mS);armL.position.set(-.34,1.48,0);armR.position.set(.34,1.48,0);
  g.add(torso,head,face,legL,legR,armL,armR);g.children.forEach(m=>{m.userData.noCast=true;m.receiveShadow=true});g.userData={legL,legR,armL,armR,ph:Math.random()*6};return g}
-function animate(h,dt,spd){const u=h.userData;u.ph+=dt*(3+spd*1.6);const a=Math.min(.9,spd*.22)*Math.sin(u.ph);
+function animate(h,dt,spd){const u=h.userData;if(!u||!u.legL)return;u.ph+=dt*(3+spd*1.6);const a=Math.min(.9,spd*.22)*Math.sin(u.ph);
  u.legL.rotation.x=a;u.legR.rotation.x=-a;u.armL.rotation.x=-a;u.armR.rotation.x=a}
 function turnTo(cur,tgt,k){let d=tgt-cur;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return cur+d*Math.min(1,k)}
 
@@ -725,7 +725,7 @@ function groundAtCity(x,z){const k=cellAt(x,z);return k>=0?MAP.GH[k]:MAP.g}
 function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;const h=houseAt(x,z,0);return h?MAP.g+h.h:-1e9}
 
 // ===== Joueur + PNJ =====
-const P={m:makeHuman(0xd8412f,0x2b3a55,0xe0b48f),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.PERSO)PERSO.initPlayer(P);
+const P={m:new THREE.Group(),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.PERSO)PERSO.initPlayer(P);
 // (ombre ronde sous les personnages : supprimée)
 // ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
 const CSH=(()=>{
@@ -744,7 +744,7 @@ function updateCharShadows(on){
   const c=h.children;CSH.torso.setMatrixAt(nh,M.multiplyMatrices(S,c[0].matrixWorld));CSH.head.setMatrixAt(nh,M.multiplyMatrices(S,c[1].matrixWorld));
   CSH.leg.setMatrixAt(nl,M.multiplyMatrices(S,u.legL.matrixWorld));CSH.leg.setMatrixAt(nl+1,M.multiplyMatrices(S,u.legR.matrixWorld));
   CSH.arm.setMatrixAt(nl,M.multiplyMatrices(S,u.armL.matrixWorld));CSH.arm.setMatrixAt(nl+1,M.multiplyMatrices(S,u.armR.matrixWorld));nh++;nl+=2};
- if(!(window.PERSO&&PERSO.ombreOk))put(P.m);for(const n of npcs){if(n.m.visible&&Math.abs(n.x-P.x)<45&&Math.abs(n.z-P.z)<45)put(n.m)}
+ if(!(window.PERSO&&PERSO.ombreOk)&&P.m.userData&&P.m.userData.legL)put(P.m);for(const n of npcs){if(n.m.visible&&Math.abs(n.x-P.x)<45&&Math.abs(n.z-P.z)<45)put(n.m)}
  CSH.torso.count=CSH.head.count=nh;CSH.leg.count=CSH.arm.count=nl;
  A.forEach(m=>{m.visible=nh>0;m.instanceMatrix.needsUpdate=true})}
 const npcGroup=new THREE.Group();scene.add(npcGroup);let npcs=[];
@@ -1826,12 +1826,12 @@ function start(o){
  const NP=pruneDead(o); // objets invisibles (cachés, matériau invisible) et groupes vides laissés par les suppressions
  capTextures(o);const NT=hideTrees(o);const info=makeSlots(o,sz);let NLP=0;try{NLP=placeLamps(o,LPOS,s0*uf)}catch(e){console.warn('Pose lampadaires',e)}let NBIN=0;try{NBIN=placeBins(o,LPOS,s0*uf)}catch(e){console.warn('Pose poubelles',e);BINDIAG='ERREUR : '+e.message}let NHYD=0;try{NHYD=placeHydrants(o,LPOS,s0*uf)}catch(e){console.warn('Pose bouches',e);HYDDIAG='ERREUR : '+e.message}let NTL=0;try{NTL=placeTrafficLights(o,LPOS,s0*uf)}catch(e){console.warn('Pose feux',e);TLDIAG='ERREUR : '+e.message}let NBOL=0;try{NBOL=placeBollards(o,LPOS,s0*uf)}catch(e){console.warn('Pose bollards',e);BOLDIAG='ERREUR : '+e.message}let NBEN=0;try{NBEN=prepBenches(o,LPOS,s0*uf)}catch(e){console.warn('Pose bancs',e);BENCHDIAG='ERREUR : '+e.message}const NAW=buildAwnings(o,AW,s0*uf);const NM=MK_ON?buildMarkings(o,sz,s0*uf):'désactivés (#sanslignes)';MK_DIAG=NM;lighten(o);const FL=RING?findLots(o,sz):{lots:[],hide:[]};LOTS=FL.lots;
  wrap=new THREE.Group();const cc=(TILES-1)/2;
- const TL=[];for(let i=-cc;i<=cc;i++)for(let j=-cc;j<=cc;j++)TL.push([i,j]);EXTRA.forEach(e=>TL.push(e));try{BENCHSET=pickBenchTiles(TL)}catch(e){console.warn('Bancs : choix des tuiles',e)}
+ const TL=[];for(let i=-cc;i<=cc;i++)for(let j=-cc;j<=cc;j++)TL.push([i,j]);EXTRA.forEach(e=>TL.push(e));BENCHSET=new Set();
  const mi=Math.min(...TL.map(t=>t[0])),Mi=Math.max(...TL.map(t=>t[0])),mj=Math.min(...TL.map(t=>t[1])),Mj=Math.max(...TL.map(t=>t[1]));
  TX=Mi-mi+1;TZ=Mj-mj+1;const ci=(mi+Mi)/2,cj=(mj+Mj)/2; // ville recentrée sur l'origine
  for(const[i,j]of TL){const tg=new THREE.Group();
   tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1); // miroirs alternés : les routes se raccordent
-  let ex=[];if(i===0&&j===0)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);try{addBenches(tg,i,j)}catch(e){console.warn('Bancs',e)}
+  let ex=[];if(i===0&&j===0)tg.add(o);else ex=fillTile(tg,o,info)||[];wrap.add(tg);
   {const cast=[];tg.traverse(c=>{if(c.isMesh&&!c.userData.decal&&c.name!=='Banc_GLB')cast.push(c)});const T={g:tg,cast,vis:true,sh:true,lod:false,px:null,bld:[]};
    if(info){try{const par=nodeAt(i===0&&j===0?o:tg.children[0],info.path);T.bld=info.slots.map(a=>par.children[a.k]).concat(ex).filter(Boolean);
     if(!LODBOX){LODBOX=new THREE.BoxGeometry(1,1,1);LODBOX.translate(0,.5,0);LODMAT=new THREE.MeshLambertMaterial({color:0x8a857c})}
@@ -1845,8 +1845,11 @@ function start(o){
  wrap.add(outerG);if(info){try{wrap.add(buildCaps(o,info,sz))}catch(e){console.warn('fermeture',e)}}
  scene.add(wrap);loadTags();const NWIN=autoWindows();try{ldnPlace()}catch(e){console.warn('[LDN]',e)}buildMap();spawn();try{ldnPlayer()}catch(e){console.warn('[LDN]',e)}applyShadows();const LH=buildLights();
  msg.textContent=MAP.free?'Aucune zone marchable détectée : essaie Échelle − / +':'BANCS : '+BENCHPLACED+' posés ['+BENCHDIAG+'] · POUBELLES : '+NBIN+' posées (GLB '+(3-BINFB.length)+'/3'+(BINFB.length?', non chargés n°'+BINFB.join(','):'')+') · BOLLARDS : '+NBOL+' ['+BOLDIAG+'] · FEUX TRICOLORES : '+NTL+' ['+TLDIAG+'] · BOUCHES D\'INCENDIE : '+NHYD+' (GLB '+HYDGLB.filter(Boolean).length+'/2) — Joystick = marcher · glisse = caméra · 2 doigts = zoom caméra · arbres masqués : '+NT+' · objets supprimés : '+ND+' · invisibles retirés : '+NP+' · lampes : '+LAMPS.length+' ('+LH+') · fenêtres : '+NWIN+' · trottoirs : '+NS+' · goudron : '+NA+' · blocs : '+TL.length+' · auvents : '+NAW+' · lignes : '+NM+' · lampadaires GLB : '+NLP+'/'+LPOS.length+' (dont '+NFILL+' ajoutés) · poubelles : '+NBIN+' ['+BINDIAG+' · GLB chargés '+(3-BINFB.length)+'/3'+(BINFB.length?' · non chargés n°'+BINFB.join(','):'')+'] · bouches d\'incendie : '+NHYD+' ['+HYDDIAG+']';
- TILECULL=true;tileCull();bootSet('Prêt !',1);const T_C0=performance.now();try{r.compile(scene,cam)}catch(e){}const T_C1=performance.now();
-  msg.textContent+=' · ⏱ ville reçue à '+((window.__tDL||0)/1000).toFixed(1)+' s · construction '+((T_C0-T_ST)/1000).toFixed(1)+' s · compilation '+((T_C1-T_C0)/1000).toFixed(1)+' s · total '+(T_C1/1000).toFixed(1)+' s';setTimeout(bootHide,120);setTimeout(()=>msg.style.opacity=0,15000)}
+ TILECULL=true;tileCull();const T_C0=performance.now();try{r.compile(scene,cam)}catch(e){}const T_C1=performance.now();
+  msg.textContent+=' · ⏱ ville reçue à '+((window.__tDL||0)/1000).toFixed(1)+' s · construction '+((T_C0-T_ST)/1000).toFixed(1)+' s · compilation '+((T_C1-T_C0)/1000).toFixed(1)+' s · total '+(T_C1/1000).toFixed(1)+' s';
+  if(window.PERSO&&PERSO.startLoad){bootSet('Chargement du personnage…',.96);Promise.race([PERSO.startLoad(),new Promise(res=>setTimeout(res,20000))]).then(()=>{bootSet('Prêt !',1);setTimeout(bootHide,100)})}
+  else{bootSet('Prêt !',1);setTimeout(bootHide,100)}
+  setTimeout(()=>msg.style.opacity=0,15000)}
 // ===== Bancs de parc : sur les trottoirs, jamais partout =====
 // Règles : 2 bancs max par tuile · 2 tuiles vides entre deux tuiles à bancs · le banc est entièrement sur le trottoir (marge libre tout autour), dossier côté bâtiments, assise tournée vers la rue
 // Positions calculées une fois dans le repère de la tuile d'origine ; chaque tuile à bancs en reçoit 2 différents (choix pseudo-aléatoire stable)
@@ -1858,9 +1861,9 @@ const BENCH_ROT=0;        // rotation de correction (radians) si le banc regarde
 const BENCH_GAP=2;        // nombre de tuiles VIDES entre deux tuiles à bancs (1 = plus de bancs, 3 = encore moins)
 const BENCH_PER_TILE=2;   // bancs par tuile à bancs
 const BENCH_SEP=90;       // distance mini (m) entre deux bancs de la même tuile
-const BENCH_MARGIN=.45;   // marge (m) de trottoir libre autour du banc (côté rue comme côté bâtiments)
-const BENCH_MAXTILES=4;  // nombre max de tuiles à bancs (allège la mémoire sur iPhone)
-const BENCH_VMAX=40000;  // budget de sommets par tuile : un banc lourd => moins de bancs par tuile
+const BENCH_MARGIN=.18;   // marge (m) de trottoir libre autour du banc (côté rue comme côté bâtiments)
+const BENCH_MAXTILES=9;  // toutes les tuiles partagent la même géométrie
+const BENCH_VMAX=160000; // budget de sommets pour les bancs
 const BENCH_SEED=7;       // change ce nombre pour tirer d'autres tuiles à bancs
 let BENCHGLB=null,BENCHERR=false,BENCHDIAG='non exécuté',BENCHCAND=[],BENCHMOD=null,BENCHSET=new Set(),BENCH_U=1,BENCHPLACED=0,BENCHFB=false,BENCHSRC='';
 function lightenBench(root){ // banc : toutes les textures (couleur, relief, reflets, ombrage) gardées mais réduites, pas d'ombres portées (mémoire GPU limitée sur iPhone / Safari)
@@ -1927,18 +1930,22 @@ function prepBenches(o,L,mpu,lax){
   let h=Math.imul(i^0x7f4a7c15,0x85ebca6b)^Math.imul(j^0x165667b1,0xc2b2ae35);h^=h>>>13;h=Math.imul(h,0x27d4eb2f);h^=h>>>15;
   cand.push({i,j,nx,nz,h:h>>>0})}
  cand.sort((a,b)=>a.h-b.h);
- const SP=22*U,sg=new Map(),sk=(x,z)=>Math.floor(x/SP)+','+Math.floor(z/SP),farOK=(x,z)=>{const ci=Math.floor(x/SP),cj=Math.floor(z/SP);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const l=sg.get((ci+a)+','+(cj+b));if(l)for(const q of l)if((q.x-x)**2+(q.z-z)**2<SP*SP)return false}return true};
+ const SP=28*U,sg=new Map(),sk=(x,z)=>Math.floor(x/SP)+','+Math.floor(z/SP),farOK=(x,z)=>{const ci=Math.floor(x/SP),cj=Math.floor(z/SP);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const l=sg.get((ci+a)+','+(cj+b));if(l)for(const q of l)if((q.x-x)**2+(q.z-z)**2<SP*SP)return false}return true};
  let tested=0;
  for(const c of cand){if(BENCHCAND.length>=400||++tested>40000)break;
   const x0=C.x0+(c.i+.5)*C.cell,z0=C.z0+(c.j+.5)*C.cell,y0=C.YS[c.j*Dx+c.i];if(!farOK(x0,z0))continue;
-  for(let off=0;off<=3;off+=.3){const x=x0-c.nx*off*U,z=z0-c.nz*off*U; // on recule du bord vers l'intérieur du trottoir jusqu'à ce que tout le banc tienne
+  for(let off=.3;off<=3.6;off+=.3){const x=x0-c.nx*off*U,z=z0-c.nz*off*U;
    if(!fp(x,z,c.nx,c.nz,y0))continue;
    if(blocked(x,z))break;
    const p={x,z,y:y0,rot:Math.atan2(c.nx,c.nz)};BENCHCAND.push(p);const k=sk(x,z);if(sg.has(k))sg.get(k).push(p);else sg.set(k,[p]);break}}
- BENCHDIAG=(BENCHFB?'BANC SIMPLE (GLB introuvable) · ':'GLB '+BENCHSRC.split('/').slice(-2).join('/')+' · ')+'banc '+md.len.toFixed(1)+'×'+md.dep.toFixed(1)+'×'+md.hm.toFixed(2)+' m · '+md.nvt+' sommets · bordures '+cand.length+' · emplacements valides '+BENCHCAND.length+(lax?' (placement assoupli)':'');
+ if(BENCHCAND.length<12&&!lax)return prepBenches(o,L,mpu,true);
+ const maxB=Math.max(1,Math.min(10,Math.floor(BENCH_VMAX/Math.max(1,md.nvt)))),sep2=(45*U)**2,sel=[];
+ for(const p of BENCHCAND){if(sel.every(q=>(q.x-p.x)**2+(q.z-p.z)**2>=sep2))sel.push(p);if(sel.length>=maxB)break}
+ let placed=0;if(sel.length){placed=bakeInstances(o,[BENCHGLB],sel,[md.hm],[md.ro],'Bancs_GLB',BENCH_VMAX,U,true)}
+ BENCHPLACED=placed*(TILES*TILES);
+ BENCHDIAG=(BENCHFB?'BANC SIMPLE (GLB introuvable) · ':'GLB '+BENCHSRC.split('/').slice(-2).join('/')+' · ')+'banc '+md.len.toFixed(1)+'×'+md.dep.toFixed(1)+'×'+md.hm.toFixed(2)+' m · '+md.nvt+' sommets · emplacements '+BENCHCAND.length+' · posés/tuile '+placed+(lax?' (placement assoupli)':'');
  console.log('[bancs]',BENCHDIAG);
- if(BENCHCAND.length<4&&!lax)return prepBenches(o,L,mpu,true);
- return BENCHCAND.length}
+ return placed}
 function pickBenchTiles(TL){ // tuiles à bancs : une tuile sur deux, en damier (comme les pions d'un jeu de dames)
  const best=TL.filter(t=>(((t[0]+t[1])%2)+2)%2===0);
  BENCHDIAG+=' · tuiles à bancs (damier) : '+best.length+'/'+TL.length+' '+best.map(t=>'('+t[0]+','+t[1]+')').join(' ');
@@ -1986,7 +1993,7 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,1.5); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:0,ema:0,cool:0,warm:performance.now()/1000+12},PERF_K=[1,.9,.8,.72,.62,.55],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(IS_MOBILE?.9:.9,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl,pr=Math.max(.9,PR_BASE*PERF_K[l]*NIGHT_K);if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
