@@ -11,8 +11,8 @@ const CFG={
  // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
  // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
  modele:[
-  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/Ch01_nonPBR.fbx',
-  'Ch01_nonPBR.fbx'],
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/PERSONNAGE/Ch01_nonPBR-compressed.glb',
+  'Ch01_nonPBR-compressed.glb'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
@@ -24,7 +24,7 @@ const CFG={
  rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
  envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
  saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
- versionCache:'1',    // les fichiers du personnage (FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
+ versionCache:'1',    // les fichiers du personnage (GLB/FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
  hauteur:3.1,          // hauteur du joueur en mètres (le modèle est mis à l'échelle tout seul) · 0 = le personnage garde SA PROPRE taille d'origine (≈ 1,8 m)
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
@@ -72,7 +72,7 @@ function getGLTF(){
  return gltfLoader;
 }
 
-// Préchargement : les octets des FBX (modèle + animations) arrivent pendant le téléchargement de la ville ; ils ne sont décodés qu'ensuite
+// Préchargement : les octets du modèle (GLB) et des animations (FBX) arrivent pendant le téléchargement de la ville ; ils ne sont décodés qu'ensuite
 const PREF=new Map(),PREFN={},TM={octets:0,decodage:0,os:0,chauffe:0};let PERSO_CACHE=0;
 // Télécharge un fichier en comptant les octets reçus (la progression s'affiche dans l'écran de chargement)
 function lireOctets(u){
@@ -125,11 +125,17 @@ function parseFBX(loader,buf,u){
  try{THREE.TextureLoader=anim?class extends TL0{load(){return new THREE.Texture()}}:creerTexReduite();change=true}catch(e){}
  try{return loader.parse(buf,THREE.LoaderUtils.extractUrlBase(u))}finally{if(change)try{THREE.TextureLoader=TL0}catch(e){}}}
 function chargerUrl(loader,u,ok,ko){
- if(!(THREE.FBXLoader&&loader instanceof THREE.FBXLoader))return loader.load(u,ok,undefined,ko);
+ const isFBX=!!(THREE.FBXLoader&&loader instanceof THREE.FBXLoader);
+ const isGLTF=!!(THREE.GLTFLoader&&loader instanceof THREE.GLTFLoader);
+ if(!isFBX&&!isGLTF)return loader.load(u,ok,undefined,ko);
  const p=PREF.get(u);PREF.delete(u); // les octets sont libérés dès qu'ils sont décodés
  const t0=performance.now();
- (p||lireOctets(u)).then(buf=>{if(!buf)throw new Error('fichier non reçu');const t1=performance.now();TM.octets+=t1-t0;const o=parseFBX(loader,buf,u);TM.decodage+=performance.now()-t1;return o})
-  .then(o=>ok(o),e=>{warn('chargement',u,e&&e.message||e);ko(e)})}
+ (p||lireOctets(u)).then(buf=>{
+  if(!buf)throw new Error('fichier non reçu');
+  const t1=performance.now();TM.octets+=t1-t0;
+  if(isFBX){const o=parseFBX(loader,buf,u);TM.decodage+=performance.now()-t1;ok(o)}
+  else loader.parse(buf,THREE.LoaderUtils.extractUrlBase(u),o=>{TM.decodage+=performance.now()-t1;ok(o)},e=>{warn('chargement',u,e&&e.message||e);ko(e)})
+ }).catch(e=>{warn('chargement',u,e&&e.message||e);ko(e)})}
 try{precharger()}catch(e){}
 
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
@@ -145,7 +151,7 @@ function essayer(loader,noms,onok,onfail){
 }
 const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(new Error('introuvable : '+noms.join(' / ')))));
 
-// ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
+// ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig12Hips ») ----------
 const BM={hips:'Hips',spine1:'Spine',spine2:'Spine1',spine3:'Spine2',neck:'Neck',head:'Head'};
 const cle=n=>{let s=String(n).replace(/^mixamorig\d*[:_]?/,'').replace(/_\d+$/,'').trim();const lo=s.toLowerCase();if(BM[lo])return BM[lo];const m=lo.match(/^([lr])\s+(.+)$/);if(m){const sd=m[1]==='l'?'Left':'Right',p=m[2];if(p==='leg')return sd+'UpLeg';if(p==='knee')return sd+'Leg';if(p==='foot')return sd+'Foot';if(p==='toes')return sd+'ToeBase';if(p==='shoulder')return sd+'Shoulder';if(p==='arm')return sd+'Arm';if(p==='forearm')return sd+'ForeArm';if(p==='hand')return sd+'Hand';const f=p.match(/^(thumb|index|middle|ring|pinky)(\d)$/);if(f)return sd+'Hand'+f[1][0].toUpperCase()+f[1].slice(1)+f[2]}return s};
 // rotation monde d'un objet, exprimée dans le repère de SON modèle : indépendante de l'échelle / de l'orientation du conteneur
@@ -165,9 +171,9 @@ function relever(root,bones){
 function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
  // Formule : q_cible = Pcible⁻¹ · Psource · q_source · Wsource⁻¹ · Wcible
  // (P = rotation du parent au repos, W = rotation de l'os au repos, toutes deux dans le repère de leur modèle).
- const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
+ const parNom=new Map();bones.forEach(b=>{const k=cle(b.name);if(!parNom.has(k))parNom.set(k,b)});
  const srcPar=new Map();
- if(srcRoot){srcRoot.updateMatrixWorld(true);srcRoot.traverse(o=>{if(o.isBone)srcPar.set(cle(o.name),o)})}
+ if(srcRoot){srcRoot.updateMatrixWorld(true);srcRoot.traverse(o=>{if(o.isBone){const k=cle(o.name);if(!srcPar.has(k))srcPar.set(k,o)}})}
  const qa=new THREE.Quaternion(),qb=new THREE.Quaternion();
  const tracks=[];let perdus=0;
  clip.tracks.forEach(t=>{
@@ -197,7 +203,7 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
 
 // Mixamo -> Mixamo (même squelette, mêmes noms d'os) : les rotations du fichier d'animation sont posées TELLES QUELLES sur les os du personnage, sans aucun calcul de repère (c'est ce calcul qui pliait le corps)
 function retargetDirect(clip,bones,nom){
- const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
+ const parNom=new Map();bones.forEach(b=>{const k=cle(b.name);if(!parNom.has(k))parNom.set(k,b)});
  const tracks=[];
  clip.tracks.forEach(t=>{const i=t.name.indexOf('.');if(i<0||t.name.slice(i+1)!=='quaternion')return;
   const k=cle(t.name.slice(0,i)),bone=parNom.get(k);
@@ -383,7 +389,7 @@ function vitesseRacine(clip,src,hipsH){
  const v=tr.values,n=tr.times.length,dur=tr.times[n-1]-tr.times[0];
  if(!(dur>.2))return null;
  const dx=v[(n-1)*3]-v[0],dz=v[(n-1)*3+2]-v[2];
- let hb=null;src.traverse(o=>{if(o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
+ let hb=null;src.traverse(o=>{if(!hb&&o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
  let hs=hb?hb.position.y:0;
  if(!(hs>1)){let s=0;for(let i=1;i<v.length;i+=3)s+=v[i];hs=s/n}
  const m=Math.hypot(dx,dz)/dur*(hipsH/hs);
@@ -397,7 +403,7 @@ function courbeRebond(clip,src,hipsH){
  const tr=clip.tracks.find(t=>/hips\.position$/i.test(t.name));
  if(!tr||tr.times.length<4)return null;
  const n=tr.times.length,v=tr.values;
- let hb=null;src.traverse(o=>{if(o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
+ let hb=null;src.traverse(o=>{if(!hb&&o.isBone&&cle(o.name).toLowerCase()==='hips')hb=o});
  let hs=hb?hb.position.y:0,mean=0;
  for(let i=0;i<n;i++)mean+=v[i*3+1];mean/=n;
  if(!(hs>1))hs=mean;
@@ -426,7 +432,7 @@ function viser(bone,enfant,but){ // tourne l'os pour que la direction os → enf
  bone.quaternion.copy(_jq3.multiply(_jq2)).normalize();
  bone.updateMatrixWorld(true)}
 function trouverJambes(root){
- const b={};root.traverse(o=>{if(o.isBone)b[cle(o.name).toLowerCase()]=o});
+ const b={};root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(!b[k])b[k]=o}});
  const mk=c=>(b[c+'upleg']&&b[c+'leg']&&b[c+'foot'])?{up:b[c+'upleg'],leg:b[c+'leg'],foot:b[c+'foot'],pin:new THREE.Vector3(),pq:new THREE.Quaternion(),pinW:new THREE.Vector3(),pqW:new THREE.Quaternion(),p0:new THREE.Vector3(),q0:new THREE.Quaternion(),stop:false,wst:0,st:-1,done:false,gp:0,lift:0}:null;
  const L=mk('left'),R=mk('right');return(L&&R)?[L,R]:null}
 function planter(J,P){ // mémorise la place des pieds (repère du joueur)
@@ -508,7 +514,7 @@ function reparerPoids(root){
  let n=0;const v=new THREE.Vector3();
  root.updateMatrixWorld(true);
  // repère du squelette au repos : haut, hauteur du personnage, hauteur de la cheville
- let REF=null;try{const B={};root.traverse(o=>{if(o.isBone)B[cle(o.name).toLowerCase()]=o});
+ let REF=null;try{const B={};root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(!B[k])B[k]=o}});
   if(B.hips&&B.head&&B.leftfoot&&B.rightfoot){const ph=B.hips.getWorldPosition(new THREE.Vector3()),pt=B.head.getWorldPosition(new THREE.Vector3()),pl=B.leftfoot.getWorldPosition(new THREE.Vector3()),pr=B.rightfoot.getWorldPosition(new THREE.Vector3());
    const up=pt.clone().sub(ph).normalize(),sol=Math.min(pl.dot(up),pr.dot(up));REF={up,sol,H:Math.max(1e-6,pt.dot(up)-sol)}}}catch(e){}
  root.traverse(o=>{
@@ -645,7 +651,7 @@ PERSO.startLoad=function(){
 
   // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
   holder.updateMatrixWorld(true);
-  {let hb=null,tp=null,lf=null,lt=null;root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(k==='hips')hb=o;else if(k==='head'||k==='neck')tp=o;else if(k==='leftfoot')lf=o;else if(k==='lefttoebase')lt=o}});
+  {let hb=null,tp=null,lf=null,lt=null;root.traverse(o=>{if(o.isBone){const k=cle(o.name).toLowerCase();if(k==='hips'&&!hb)hb=o;else if((k==='head'||k==='neck')&&!tp)tp=o;else if(k==='leftfoot'&&!lf)lf=o;else if(k==='lefttoebase'&&!lt)lt=o}});
    if(hb&&tp){const vh=new THREE.Vector3(),vt=new THREE.Vector3();hb.getWorldPosition(vh);tp.getWorldPosition(vt);vt.sub(vh);
     if(vt.lengthSq()>1e-6){vt.normalize();if(vt.y<.95){const q=new THREE.Quaternion().setFromUnitVectors(vt,new THREE.Vector3(0,1,0));root.quaternion.premultiply(q);holder.updateMatrixWorld(true)}}}
    if(lf&&lt){const vf=new THREE.Vector3(),vt2=new THREE.Vector3();lf.getWorldPosition(vf);lt.getWorldPosition(vt2);vt2.sub(vf);vt2.y=0;
@@ -657,14 +663,14 @@ PERSO.startLoad=function(){
    if(mnY>mxY){const b=new THREE.Box3().setFromObject(root);return{mnY:b.min.y,mxY:b.max.y}}return{mnY,mxY}};
   const box=skinnedBox(),h=box.mxY-box.mnY;
   if(!(h>0)){throw new Error('modèle vide')}
-  const s=CFG.hauteur>0?CFG.hauteur/h:(h>20?.01:1)*CFG.echelle;root.scale.multiplyScalar(s); // hauteur 0 : taille d'origine du modèle (un FBX Mixamo est en centimètres : ×0,01 pour avoir des mètres)
+  const s=CFG.hauteur>0?CFG.hauteur/h:(h>20?.01:1)*CFG.echelle;root.scale.multiplyScalar(s); // hauteur 0 : taille d'origine du modèle (un FBX/GLB Mixamo est en centimètres : ×0,01 pour avoir des mètres)
   holder.updateMatrixWorld(true);
   const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
 
-  const bones=[];
+  const bones=[],bonesSeen=new Set();
   root.traverse(o=>{
-   if(o.isBone)bones.push(o);
+   if(o.isBone){const k=cle(o.name).toLowerCase();if(!bonesSeen.has(k)){bonesSeen.add(k);bones.push(o)}}
    if(o.isMesh){
     o.frustumCulled=false;          // un mesh animé peut sortir de sa boîte de départ : on ne le masque jamais par erreur
     o.castShadow=false;o.receiveShadow=false;o.userData.noCast=true; // l'ombre au sol est déjà gérée par le jeu
