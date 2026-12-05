@@ -7,8 +7,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#9fc4e8;font-family:sy
 canvas{display:block;touch-action:none}
 #msg{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;color:#fff;background:#000a;border-radius:10px;padding:8px 12px;font-size:13px;transition:opacity .8s;pointer-events:none}
 #top{position:fixed;top:calc(58px + env(safe-area-inset-top));right:10px;left:10px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-/* Inspecteur (noms d'objets) masqué : remets INSPECT_UI=true dans le script ET retire ces 2 lignes pour le réactiver */
-#insp{display:none!important}#bi{display:none!important}
 #insp{position:fixed;top:calc(104px + env(safe-area-inset-top));left:10px;right:10px;background:#000d;color:#fff;border-radius:10px;padding:8px;z-index:5;display:none}
 #ii{margin:0;white-space:pre-wrap;font:12px/1.35 ui-monospace,monospace}
 .ir{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
@@ -24,7 +22,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <div id="boot"><div id="bootT">Ville 3D · New York</div><div id="bootB"><i id="bootBar"></i></div><div id="bootM">Chargement…</div></div>
 <div id="msg">Chargement…</div>
 <div id="top"><button id="bm">Échelle −</button><button id="bp">Échelle +</button><button id="bs">Départ</button><button id="clk">12:00</button><button id="bpz">⏸</button><button id="bnx">Phase ▶</button><button id="be1">Lumière −</button><button id="be2">Lumière +</button><button id="bmk">Lignes ?</button><button id="bsh">Ombres : …</button><button id="bfx">Soleil : fixe</button><button id="bfps">Images : 30</button><button id="bi">Inspecter</button></div>
-<div id="insp"><pre id="ii">Touche un objet de la ville pour voir son nom.</pre><div class="ir"><button id="ih">Masquer</button><button id="in">Même nom</button><button id="im">Même matériau</button></div><div class="ir"><button id="iu">Annuler</button><button id="il">Liste</button><button id="il2">Lampe</button><button id="iw">Fenêtre</button></div><textarea id="it" readonly></textarea></div>
+<div id="insp"><pre id="ii">Touche un objet de la ville pour voir son nom.</pre><div class="ir"><button id="ic">Copier</button><button id="ih">Masquer</button><button id="in">Même nom</button><button id="im">Même matériau</button></div><div class="ir"><button id="iu">Annuler</button><button id="il">Liste</button><button id="il2">Lampe</button><button id="iw">Fenêtre</button></div><textarea id="it" readonly></textarea></div>
 <div id="joy"><div id="knob"></div></div><button id="brun">Course</button>
 <script>/* cache persistant (Service Worker + Cache API) : purement additif — si quelque chose échoue, le jeu se charge comme avant */
 (function(){try{
@@ -85,7 +83,7 @@ const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 const sunFill=new THREE.DirectionalLight(0xfff0d8,0);sunFill.position.copy(sun.position);sunFill.target=sun.target;scene.add(sunFill); // 2e lumière SANS ombre : elle porte la part du soleil qui n'est pas ombrée → l'ombre apparaît / disparaît en fondu au lieu de claquer
 let SHS=0,_ssI=-1,_ssB=0; // SHS = intensité des ombres (0 → 1)
-{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
+{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=IS_MOBILE?1024:2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
 let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres actives le jour uniquement (désactivées la nuit)
 function applyShadows(){r.shadowMap.enabled=SHADOWS;sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
  ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
@@ -795,7 +793,7 @@ const cEnd=e=>{ptrs.delete(e.pointerId);pd=0};el.addEventListener('pointerup',cE
 document.addEventListener('gesturestart',e=>e.preventDefault());
 // ===== Inspecteur d'objets (toucher un objet : nom, matériau, taille ; masquer pour tester) =====
 const rc=new THREE.Raycaster(),ndc=new THREE.Vector2(),$=id=>document.getElementById(id);
-const INSPECT_UI=false; // false = plus aucun nom d'objet affiché
+const INSPECT_UI=true; // true = outil clic pour inspecter et copier le nom des objets (route, trottoir...)
 let inspOn=false,sel=null,hid=[],hidLog=[],tap=null,rbT=0;
 const ip=$('insp'),ii=$('ii'),it=$('it');
 const visChain=o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true};
@@ -811,7 +809,7 @@ function select(m){sel=m;const b=new THREE.Box3().setFromObject(m),v=b.getSize(n
  const col=[].concat(m.material).map(x=>x&&x.color?'#'+x.color.getHexString():'?').join(',');
  const tri=Math.round((m.geometry.index?m.geometry.index.count:m.geometry.attributes.position.count)/3);
  let an='';if(/^Auvent_/.test(m.name)&&lastHit&&AWN_SPOTS.length){const lp=m.worldToLocal(lastHit.clone());let bi=-1,bd=1e18;AWN_SPOTS.forEach(t=>{const d=Math.hypot(t.cx-lp.x,t.cz-lp.z);if(d<bd){bd=d;bi=t.id}});an='AUVENT N° '+bi+'\n'}
- ii.textContent=an+'Objet : '+(m.name||'(sans nom)')+'\nGroupes : '+(anc.join(' ‹ ')||'—')+'\nMatériau : '+matNames(m)+' '+col+'\nTaille : '+v.x.toFixed(1)+' × '+v.y.toFixed(1)+' × '+v.z.toFixed(1)+' m · '+tri+' triangles'}
+ ii.textContent=an+'Objet : '+(m.name||'(sans nom)')+'\nHauteur Y (clic) : '+(lastHit?lastHit.y.toFixed(3):'?')+' m\nGroupes : '+(anc.join(' ‹ ')||'—')+'\nMatériau : '+matNames(m)+' '+col+'\nTaille : '+v.x.toFixed(1)+' × '+v.y.toFixed(1)+' × '+v.z.toFixed(1)+' m · '+tri+' triangles'}
 function rebuild(){clearTimeout(rbT);rbT=setTimeout(()=>{if(wrap&&MAP){buildMap();patchLampLight()}},60)}
 function applyHide(list,desc){const arr=list.filter(n=>n.visible);if(!arr.length){ii.textContent='Rien à masquer.';return}
  arr.forEach(n=>n.visible=false);hid.push(arr);hidLog.push(desc);sel=null;if(selBox)selBox.visible=false;ii.textContent='Masqué : '+arr.length+' objet(s). Annuler pour revenir.';rebuild()}
@@ -824,6 +822,7 @@ $('iu').onclick=()=>{const a=hid.pop();if(!a){ii.textContent='Rien à annuler.';
 $('il').onclick=()=>{const t=hidLog.length?hidLog.join('\n'):'(aucun objet masqué)';it.style.display='block';it.value=t;it.select();try{navigator.clipboard.writeText(t)}catch(e){}};
 $('il2').onclick=()=>{if(!sel||!sel.name){ii.textContent='Touche d\'abord un objet qui a un nom.';return}LAMPNAMES.add(sel.name);saveTags();const how=buildLights();ii.textContent='Lampe : « '+sel.name+' » → '+LAMPS.length+' lampadaires ('+how+')'};
 $('iw').onclick=()=>{if(!sel)return;let n=0;[].concat(sel.material).forEach(m=>{if(m&&m.isMeshStandardMaterial){patchWindows(m,!m.map);if(m.name)WINMATS.add(m.name);const U=m.userData.winU;if(U&&m.map&&U.uMode.value===0&&MASKS.has(m.map.image)&&!MASKS.get(m.map.image).count)U.uMode.value=2;n++}});saveTags();ii.textContent='Fenêtres : matériau '+matNames(sel)+' → lumière la nuit ('+n+')'};
+$('ic').onclick=()=>{if(!sel)return;const txt=sel.name||'(sans nom)';if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(()=>{$('ic').textContent='Copié ✓';setTimeout(()=>$('ic').textContent='Copier',1500)}).catch(()=>{it.style.display='block';it.value=ii.textContent;it.select()})}else{it.style.display='block';it.value=ii.textContent;it.select()}};
 $('bi').onclick=()=>{if(!INSPECT_UI){inspOn=false;ip.style.display='none';if(selBox)selBox.visible=false;return}inspOn=!inspOn;ip.style.display=inspOn?'block':'none';$('bi').textContent=inspOn?'Inspecter ✓':'Inspecter';if(!inspOn&&selBox)selBox.visible=false};
 el.addEventListener('pointerdown',e=>{tap=(inspOn&&ptrs.size===1)?{x:e.clientX,y:e.clientY,t:performance.now()}:null});
 el.addEventListener('pointerup',e=>{if(!inspOn||!tap)return;const d=Math.hypot(e.clientX-tap.x,e.clientY-tap.y);
@@ -2010,7 +2009,7 @@ perfApply();
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
 function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
- const tgt=(SHADOWS&&!TOD.moon&&!(IS_MOBILE&&PERF.lvl>=5))?1:0; // ombres actives le jour uniquement, désactivées la nuit ou au palier 5
+ const tgt=SHADOWS?1:0; // ombres actives jour et nuit (carte d'ombre mise en cache + silhouette légère)
  SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
  const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
  _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
