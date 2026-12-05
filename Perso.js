@@ -30,7 +30,7 @@ const CFG={
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:.015,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:.001,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -904,7 +904,7 @@ PERSO.update=function(P,dt){
   PERSO.model.position.y=PERSO.base+bob;
   // Plancher dur : empêche la semelle de descendre sous le sol (en course, marge un peu plus haute pour éviter tout enfoncement)
   P.m.updateMatrixWorld(true);
-  const _marge=wantK==='run'?.024:CFG.contactSol;
+  const _marge=wantK==='run'?.004:CFG.contactSol;
   const _minY=S.bas(),_solY=P.m.position.y+_marge;
   if(_minY<_solY){PERSO.model.position.y+=(_solY-_minY);P.m.updateMatrixWorld(true);}
   // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
