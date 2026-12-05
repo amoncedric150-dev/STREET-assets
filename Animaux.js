@@ -8,11 +8,10 @@
    - Règles respectées :
        1. Pigeons au sol STRICTEMENT sur les trottoirs (CityGenside_walks), JAMAIS sur le goudron (CityGen_Streets).
        2. Posés exactement sur le sol (hauteur réelle du trottoir, atterrissage à plat sans flotter ni s'enfoncer).
-       3. Orientation corrigée automatiquement (tête vers +Z) : volent et marchent toujours vers l'avant.
-       4. Répartis aux carrefours dans toute la ville (ancrés sur les trottoirs des carrefours + vol en altitude).
-       5. IA réaliste : picorent, roucoulent, marchent sur le trottoir, s'envolent en groupe à l'approche,
-          planent/tournent et reviennent se poser sur les trottoirs des carrefours.
-       6. Optimisé mobile : 0 ombre, pool limité à 8 vrais SkinnedMesh + 2 InstancedMesh LOD, 0 raycast par image.
+       3. Orientation corrigée automatiquement (tête vers +Z) + vol horizontal naturel (pas de cabrage vertical).
+       4. Évitement des immeubles : les pigeons ne traversent jamais les façades ni les bâtiments.
+       5. Répartis aux carrefours dans toute la ville + vol en altitude bien visible.
+       6. Optimisé mobile : 0 ombre, pool limité à 8 vrais SkinnedMesh (matériaux d'origine bien éclairés) + 2 InstancedMesh LOD.
    ===================================================================== */
 (function(){
 'use strict';
@@ -23,20 +22,20 @@ const CFG={
          'Models/pigeon_-_stylized_3d_model (1).glb'],
  timeoutMs:8000,        // ne bloque jamais l'écran de chargement plus longtemps
  total:96,              // nombre total de pigeons dans la ville (trottoirs des carrefours + ciel)
- highFlyers:24,         // pigeons qui volent plus haut dans toute la ville (bien visibles au-dessus des rues)
+ highFlyers:26,         // pigeons qui volent plus haut dans toute la ville (bien visibles au-dessus des rues)
  maxCrossings:40,       // nombre max de carrefours peuplés dans la ville
  pool:8,                // nombre maximum de VRAIS pigeons animés en même temps (les autres = LOD léger)
- hauteur:[0.60,0.88],   // hauteur finale d'un pigeon en mètres de jeu (le joueur fait 3 m)
- vitesseAnim:[0.85,1.2],// timeScale des animations (au hasard par oiseau)
- fondu:0.28,            // durée des fondus enchaînés entre animations (s)
+ hauteur:[0.65,0.92],   // hauteur finale d'un pigeon en mètres de jeu (le joueur fait 3 m)
+ vitesseAnim:[0.85,1.18],// timeScale des animations (au hasard par oiseau)
+ fondu:0.25,            // durée des fondus enchaînés entre animations (s)
  rotX:-Math.PI/2,       // redresse le GLB brut (+Z haut)
  rotY:'auto',           // 'auto' détecte tête vs queue pour garantir l'avant vers +Z (ou nombre ex: Math.PI)
- lambert:true,          // true : matériau Lambert léger · false : matériaux d'origine du GLB
+ lambert:false,         // false : matériaux d'origine du GLB (évite les silhouettes toutes noires)
  lodIn:48, lodOut:60,   // distance (m) d'activation / libération d'un vrai rig animé
  lodMax:240,            // distance max d'affichage des LOD (m)
- peur:[1.8,3.5,7.0],    // rayon de fuite (m) : joueur immobile · qui marche · qui court
+ peur:[1.8,3.6,7.2],    // rayon de fuite (m) : joueur immobile · qui marche · qui court
  volMin:4.0,            // marge minimale (m) au-dessus des toits
- volHaut:[16,36],       // altitude (m au-dessus de MAP.g) des pigeons qui patrouillent dans la ville
+ volHaut:[18,38],       // altitude (m au-dessus de MAP.g) des pigeons qui patrouillent dans la ville
  swMargin:0.55          // marge de sécurité (m) à l'intérieur du trottoir (loin de la bordure et du goudron)
 };
 
@@ -84,7 +83,7 @@ function clip(key){
 }
 function dur(key,def){const c=clip(key);return c&&c.duration>0.05?c.duration:def}
 
-// ---------- matériau léger ----------
+// ---------- matériau léger optionnel ----------
 function lite(m){
  if(Array.isArray(m))return m.map(lite);
  if(!m)return m;
@@ -97,7 +96,7 @@ function lite(m){
 // ---------- LOD : 2 InstancedMesh légers (tête vers +Z, pieds à y=0) ----------
 function lodGeometry(avecAiles){
  const pos=[],col=[];
- const cB=[.54,.58,.66],cH=[.20,.24,.30],cW=[.43,.47,.55],cT=[.22,.24,.28];
+ const cB=[.62,.66,.74],cH=[.28,.32,.38],cW=[.52,.56,.64],cT=[.28,.30,.36];
  const tri=(a,b,c,ca,cb,cc)=>{pos.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]);col.push(...ca,...cb,...cc)};
  const F=[0,.06,.52],B=[0,.02,-.54],T=[0,.18,.06],Bt=[0,-.08,.06],L=[-.14,.04,.05],R=[.14,.04,.05];
  tri(F,L,T,cH,cB,cB);tri(F,T,R,cH,cB,cB);tri(F,R,Bt,cH,cB,cB);tri(F,Bt,L,cH,cB,cB);
@@ -163,12 +162,12 @@ function echantillonnerSommets(targetProto,cb){
  });
 }
 
-function detecterAvant(inner){
+function detecterAvant(){
  if(typeof CFG.rotY==='number')return CFG.rotY;
  try{
   const box=new THREE.Box3();
   echantillonnerSommets(proto,v=>box.expandByPoint(v));
-  if(box.isEmpty()||!(box.max.y-box.min.y>1e-4))return PI;
+  if(box.isEmpty()||!(box.max.y-box.min.y>1e-4))return 0;
   const h=box.max.y-box.min.y,yHead=box.min.y+h*0.66,yTailLo=box.min.y+h*0.16,yTailHi=box.min.y+h*0.48;
   let hx=0,hz=0,hc=0,tx=0,tz=0,tc=0;
   echantillonnerSommets(proto,v=>{
@@ -178,8 +177,7 @@ function detecterAvant(inner){
   if(hc>5&&tc>5){
    const dx=hx/hc-tx/tc,dz=hz/hc-tz/tc;
    if(Math.hypot(dx,dz)>h*0.04){
-    const ang=Math.atan2(dx,dz); // direction actuelle de la tête
-    // On tourne autour de Y pour amener la tête exactement vers +Z (angle 0)
+    const ang=Math.atan2(dx,dz);
     const snap=Math.round(-ang/(PI/2))*(PI/2);
     console.log('[animaux] orientation auto : tête à',Math.round(ang*180/PI)+'° -> rotY =',Math.round(snap*180/PI)+'°');
     return snap;
@@ -195,13 +193,19 @@ function preparer(gltf){
  A.clips=tous;
  Object.keys(NOMS).forEach(k=>{const c=trouverClip(NOMS[k],tous);if(c)CLIP[k]=c});
  root.traverse(o=>{
-  if(o.isMesh){o.castShadow=false;o.receiveShadow=false;o.frustumCulled=false;o.userData.noCast=true;
-   if(CFG.lambert)o.material=lite(o.material)}
+  if(o.isMesh){
+   o.castShadow=false;o.receiveShadow=false;o.frustumCulled=false;o.userData.noCast=true;
+   if(CFG.lambert)o.material=lite(o.material);
+   else{
+    const ms=[].concat(o.material);
+    ms.forEach(m=>{if(m&&m.isMeshStandardMaterial){m.envMapIntensity=Math.max(m.envMapIntensity||1,1.2)}});
+   }
+  }
  });
  const inner=new THREE.Group();inner.name='Pigeon_orient';inner.rotation.order='YXZ';inner.rotation.set(CFG.rotX,0,0);
  inner.add(root);proto=new THREE.Group();proto.name='Pigeon_proto';proto.add(inner);
  proto.updateMatrixWorld(true);
- rotYUse=detecterAvant(inner);
+ rotYUse=detecterAvant();
  inner.rotation.set(CFG.rotX,rotYUse,0);
  proto.updateMatrixWorld(true);
  meas=mesurer();
@@ -256,7 +260,7 @@ function liberer(sl){
  sl.grp.visible=false;sl.mixer.stopAllAction();sl.cur=null;
 }
 
-// ---------- détection STRICTE des trottoirs & des carrefours ----------
+// ---------- détection STRICTE des trottoirs, bâtiments & carrefours ----------
 function collectCityMeshes(){
  swMeshes.length=0;rdMeshes.length=0;
  ctx.scene.traverse(o=>{
@@ -277,7 +281,16 @@ function rayHitY(meshes,x,z,g){
  return best;
 }
 
-// Retourne la hauteur exacte du trottoir si (x,z) est STRICTEMENT sur un trottoir (loin du goudron et hors bâtiments), sinon null
+// Vérifie si (x, y, z) touche ou traverse un immeuble (0 raycast, lecture directe dans MAP)
+function isBuildingAt(x,y,z,MAP){
+ const k=ctx.cellAt(x,z);
+ if(k<0)return true;
+ if(MAP.has[k]&&MAP.H[k]>y-0.8)return true;
+ const top=ctx.topAt(x,z);
+ return top>y-0.8;
+}
+
+// Retourne la hauteur exacte du trottoir si (x,z) est STRICTEMENT sur un trottoir, sinon null
 function probeSidewalk(x,z,MAP){
  if(!swMeshes.length)return null;
  const g=MAP.g,k=ctx.cellAt(x,z);
@@ -287,7 +300,7 @@ function probeSidewalk(x,z,MAP){
  const ySw=rayHitY(swMeshes,x,z,g);
  if(ySw<-1e8)return null;
  const yRd=rayHitY(rdMeshes,x,z,g);
- if(yRd>=ySw-0.02)return null; // le goudron est au même niveau ou au-dessus : pas un trottoir
+ if(yRd>=ySw-0.02)return null;
  const m=CFG.swMargin;
  if(m>0){
   const offs=[[m,0],[-m,0],[0,m],[0,-m]];
@@ -303,7 +316,6 @@ function probeSidewalk(x,z,MAP){
  return ySw;
 }
 
-// Trouve les carrefours de la ville directement depuis MAP.walk (grille rapide 128x128)
 function findCityCrossings(MAP){
  const out=[];if(!MAP||MAP.free||!MAP.walk)return out;
  const N=Math.round(Math.sqrt(MAP.walk.length));if(N<64)return out;
@@ -344,7 +356,6 @@ function findCityCrossings(MAP){
  return out;
 }
 
-// Trouve jusqu'à 4 coins de trottoir valides autour d'un carrefour
 function probeCrossingSidewalks(cr,MAP){
  if(cr.probed)return cr.spots;
  cr.probed=true;
@@ -409,17 +420,14 @@ function build(){
  }
  collectCityMeshes();
  const P=ctx.P;
- // 1) Trouver tous les carrefours de la ville et trier du plus proche au plus lointain de P
  crossings=findCityCrossings(MAP);
  crossings.sort((a,b)=>Math.hypot(a.x-P.x,a.z-P.z)-Math.hypot(b.x-P.x,b.z-P.z));
  if(crossings.length>CFG.maxCrossings)crossings.length=CFG.maxCrossings;
 
- // Sondage immédiat des 8 carrefours les plus proches de P (rapide, < 5 ms)
  const initCross=Math.min(8,crossings.length);
  for(let i=0;i<initCross;i++)probeCrossingSidewalks(crossings[i],MAP);
  crossCursor=initCross;
 
- // Sondage rapide des trottoirs tout près de P si aucun carrefour n'est très proche
  const nearSpots=[];
  for(let a=0;a<16&&nearSpots.length<6;a++){
   const ang=(a/16)*TAU,d=5+Math.random()*16,x=P.x+Math.cos(ang)*d,z=P.z+Math.sin(ang)*d;
@@ -431,7 +439,6 @@ function build(){
  }
 
  let n=0;
- // 2) Pigeons posés sur les trottoirs près du joueur et des premiers carrefours
  for(let i=0;i<nearSpots.length&&n<CFG.total-CFG.highFlyers;i++){
   const b=mkBird(n++,false);auSol(b,nearSpots[i],P.x,P.z);birds.push(b);
  }
@@ -443,12 +450,11 @@ function build(){
   }
  }
 
- // 3) Pigeons en vol haut dans toute la ville (présence bien marquée au-dessus des avenues et carrefours)
  const f=P.face||0,fx=Math.sin(f),fz=Math.cos(f);
  for(let k=0;k<CFG.highFlyers&&n<CFG.total;k++){
   const b=mkBird(n++,true);
   let cx,cz;
-  if(k<4){ // quelques-uns dans le champ de vue au démarrage, bien visibles en l'air
+  if(k<4){
    cx=P.x+fx*(22+k*10)+(Math.random()-.5)*24;
    cz=P.z+fz*(22+k*10)+(Math.random()-.5)*24;
   }else if(crossings.length){
@@ -457,26 +463,25 @@ function build(){
   }else{
    cx=P.x+(Math.random()-.5)*220;cz=P.z+(Math.random()-.5)*220;
   }
-  const alt=MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]);
-  enVol(b,cx,cz,rnd(14,32),alt,alt);
+  const alt=Math.max(MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]),roofClear(MAP,cx,cz));
+  enVol(b,cx,cz,rnd(12,26),alt,alt);
   birds.push(b);
  }
 
- // 4) Le reste des pigeons attend que les carrefours lointains soient sondés (sur les ~12 images suivantes)
- // ou sont initialisés en vol bas au-dessus des carrefours en attendant de se poser sur leur trottoir
  for(let c=initCross;c<crossings.length&&n<CFG.total;c++){
   const cr=crossings[c];
   for(let k=0;k<2&&n<CFG.total;k++){
    const b=mkBird(n++,false);b.home=cr;
-   enVol(b,cr.x,cr.z,rnd(8,14),MAP.g+rnd(8,14));
-   b.timer=rnd(1.5,5); // se pose vite dès que son carrefour est sondé
+   enVol(b,cr.x,cr.z,rnd(6,11),MAP.g+rnd(9,14));
+   b.timer=rnd(1.5,5);
    birds.push(b);
   }
  }
  while(n<CFG.total){
   const b=mkBird(n++,true);
   const cr=crossings.length?crossings[n%crossings.length]:{x:P.x,z:P.z};
-  enVol(b,cr.x,cr.z,rnd(16,34),MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]));
+  const alt=Math.max(MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]),roofClear(MAP,cr.x,cr.z));
+  enVol(b,cr.x,cr.z,rnd(12,26),alt,alt);
   birds.push(b);
  }
 
@@ -491,37 +496,48 @@ function build(){
 function roofClear(MAP,x,z){const t=ctx.topAt(x,z);return(t>MAP.g+1?t:MAP.g)+CFG.volMin}
 function proche(b,P,r){if(Math.abs(b.y-P.y)>4.2)return false;const dx=b.x-P.x,dz=b.z-P.z;return dx*dx+dz*dz<r*r}
 
+function choisirCapLibre(x,y,z,baseAng,MAP){
+ // Cherche une direction d'envol libre d'immeubles sur ~6 m
+ const offsets=[0,.5,-.5,1.0,-1.0,1.6,-1.6,PI];
+ for(let i=0;i<offsets.length;i++){
+  const a=baseAng+offsets[i],sx=Math.sin(a),sz=Math.cos(a);
+  if(!isBuildingAt(x+sx*3.5,y+2.5,z+sz*3.5,MAP)&&!isBuildingAt(x+sx*6.5,y+4.0,z+sz*6.5,MAP)){
+   return a;
+  }
+ }
+ return baseAng;
+}
+
 function demarrerVol(b,hx,hz,alt){
  const l=Math.hypot(hx,hz)||1;hx/=l;hz/=l;
- b.rad=b.highFly?rnd(16,34):rnd(8,16);
+ // Rayon compact au-dessus des rues/carrefours pour éviter les façades
+ b.rad=b.highFly?rnd(14,26):rnd(6,11);
  b.dir=Math.random()<.5?1:-1;
  b.ang=b.dir>0?Math.atan2(-hx,hz):Math.atan2(hx,-hz);
  b.cx=b.x-Math.cos(b.ang)*b.rad;b.cz=b.z-Math.sin(b.ang)*b.rad;
- // Garder les pigeons de trottoir proches d'un carrefour pour ne jamais disparaître
  if(!b.highFly&&b.home){
-  b.cx=b.cx*0.5+b.home.x*0.5;b.cz=b.cz*0.5+b.home.z*0.5;
+  b.cx=b.cx*0.45+b.home.x*0.55;b.cz=b.cz*0.45+b.home.z*0.55;
  }
- b.alt=alt;b.spd=b.highFly?rnd(6.5,9.5):rnd(5.5,8.0);
- b.state='fly';b.onGround=false;b.timer=b.highFly?rnd(12,24):rnd(5,11);
+ b.alt=alt;b.spd=b.highFly?rnd(6.5,9.5):rnd(5.5,7.8);
+ b.state='fly';b.onGround=false;b.timer=b.highFly?rnd(12,24):rnd(5,10);
  b.rt=0;b.gliding=false;b.glide=rnd(3,6.5);
  anim(b,'fly',true,false);
 }
 
-function decoller(b,fromX,fromZ,chain){
+function decoller(b,fromX,fromZ,chain,MAP){
  if(b.state==='fly'||b.state==='takeoff'||b.state==='approach'||b.state==='land')return;
  if(b.perch){b.perch.busy=false;b.perch=null}
  let dx=b.x-fromX,dz=b.z-fromZ;const l=Math.hypot(dx,dz)||1;dx/=l;dz/=l;
- const a=Math.atan2(dx,dz)+rnd(-.55,.55);
+ const a=choisirCapLibre(b.x,b.y,b.z,Math.atan2(dx,dz)+rnd(-.4,.4),MAP);
  b.fx=Math.sin(a);b.fz=Math.cos(a);
  b.state='takeoff';b.onGround=false;
- b.timer=clamp(dur('takeoff',.75)/b.ts,.42,.95);
+ b.timer=clamp(dur('takeoff',.65)/b.ts,.38,.72);
  anim(b,'takeoff',false,false);
  if(chain)for(let j=0;j<birds.length;j++){const o=birds[j];
-  if(o!==b&&(o.state==='idle'||o.state==='walk')&&Math.hypot(o.x-b.x,o.z-b.z)<5.5)decoller(o,fromX,fromZ,false)}
+  if(o!==b&&(o.state==='idle'||o.state==='walk')&&Math.hypot(o.x-b.x,o.z-b.z)<5.5)decoller(o,fromX,fromZ,false,MAP)}
 }
 
 function choisirPerchoirTrottoir(b,P){
- // Priorité aux places libres du carrefour d'origine, puis des autres carrefours proches
  if(b.home&&b.home.spots&&b.home.spots.length){
   const list=b.home.spots;
   for(let t=0;t<list.length;t++){
@@ -544,28 +560,45 @@ function penser(b,dt,P,scare,MAP){
  let tp=0,tr=0,lvlSpd=6;
  switch(b.state){
  case 'fly':{
-  b.ang+=b.dir*(b.spd/b.rad)*dt;b.bob+=dt*1.2;
-  const nx=b.cx+Math.cos(b.ang)*b.rad,nz=b.cz+Math.sin(b.ang)*b.rad;
-  b.rt-=dt;if(b.rt<=0){b.rt=.4;b.ymin=roofClear(MAP,nx,nz)}
-  const ty=Math.max(b.alt+Math.sin(b.bob)*.9,b.ymin),ny=b.y+(ty-b.y)*Math.min(1,dt*2.4);
+  const dAng=b.dir*(b.spd/b.rad)*dt;
+  let nextAng=b.ang+dAng;
+  let nx=b.cx+Math.cos(nextAng)*b.rad,nz=b.cz+Math.sin(nextAng)*b.rad;
+  b.bob+=dt*1.2;
+  b.rt-=dt;if(b.rt<=0){b.rt=.35;b.ymin=roofClear(MAP,nx,nz)}
+  let ty=Math.max(b.alt+Math.sin(b.bob)*.8,b.ymin);
+  let ny=b.y+(ty-b.y)*Math.min(1,dt*2.4);
+
+  // Évitement d'immeubles : si la prochaine position touche un bâtiment, on vire vers la rue et on monte
+  if(isBuildingAt(nx,ny,nz,MAP)){
+   b.dir=-b.dir;
+   nextAng=b.ang+b.dir*(b.spd/b.rad)*dt;
+   nx=b.cx+Math.cos(nextAng)*b.rad;nz=b.cz+Math.sin(nextAng)*b.rad;
+   if(isBuildingAt(nx,ny,nz,MAP)){
+    // Tirer le centre du cercle vers le carrefour le plus proche et monter au-dessus des toits
+    if(b.home){b.cx+=(b.home.x-b.cx)*.25;b.cz+=(b.home.z-b.cz)*.25}
+    ny=Math.max(ny+6.0*dt,b.ymin);
+    nx=b.x;nz=b.z;
+   }
+  }
+  b.ang=nextAng;
   const dx=nx-b.x,dz=nz-b.z,dy=ny-b.y,h2=Math.hypot(dx,dz);
   if(h2>1e-4){
    const nh=Math.atan2(dx,dz);
-   b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-3,3);
-   b.hd=turnToward(b.hd,nh,8*dt);
-   tp=clamp(Math.atan2(dy,h2),-.45,.45)*.7;
+   b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-2.5,2.5);
+   b.hd=turnToward(b.hd,nh,7*dt);
+   // Inclinaison douce (±12° max) pour garder le vol bien horizontal et naturel
+   tp=clamp(Math.atan2(dy,h2),-.22,.22)*.7;
   }
-  b.x=nx;b.z=nz;b.y=ny;tr=-clamp(b.turn*.25,-.38,.38);
+  b.x=nx;b.z=nz;b.y=ny;tr=-clamp(b.turn*.16,-.26,.26);
   b.glide-=dt;
-  if(b.glide<=0){b.gliding=!b.gliding;b.glide=b.gliding?rnd(2,4.5):rnd(3.5,7.5);anim(b,b.gliding?'circle':'fly',true,false)}
+  if(b.glide<=0){b.gliding=!b.gliding;b.glide=b.gliding?rnd(2,4):rnd(3.5,7.5);anim(b,b.gliding?'circle':'fly',true,false)}
   b.timer-=dt;
   if(b.timer<=0){
    if(b.highFly){
-    // Les pigeons d'altitude changent parfois de carrefour pour parcourir toute la ville
     if(crossings.length&&Math.random()<.45){
      const cr=crossings[(Math.random()*crossings.length)|0];
-     b.cx=cr.x+(Math.random()-.5)*16;b.cz=cr.z+(Math.random()-.5)*16;
-     b.alt=MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]);
+     b.cx=cr.x+(Math.random()-.5)*14;b.cz=cr.z+(Math.random()-.5)*14;
+     b.alt=Math.max(MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]),roofClear(MAP,b.cx,b.cz));
     }
     b.timer=rnd(10,20);
    }else{
@@ -583,23 +616,28 @@ function penser(b,dt,P,scare,MAP){
   if(Math.hypot(pr.x-P.x,pr.z-P.z)<scare+1.2){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(4,8);break}
   const tx=pr.x,ty=pr.y+1.0,tz=pr.z,dx=tx-b.x,dy=ty-b.y,dz=tz-b.z,dist=Math.hypot(dx,dy,dz),hz=Math.hypot(dx,dz);
   if(hz<1.35&&Math.abs(dy)<1.4){
-   b.state='land';b.landT=clamp(dur('land',.9)/b.ts,.55,1.25);b.timer=b.landT;
+   b.state='land';b.landT=clamp(dur('land',.85)/b.ts,.55,1.15);b.timer=b.landT;
    b.lx=b.x;b.ly=b.y;b.lz=b.z;
    anim(b,'land',false,false);break;
   }
   const st=Math.min(dist,8.2*dt);
-  b.x+=dx/dist*st;b.y+=dy/dist*st;b.z+=dz/dist*st;
-  if(hz>.08){const nh=Math.atan2(dx,dz);b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-4,4);b.hd=turnToward(b.hd,nh,6*dt)}
-  tp=clamp(Math.atan2(dy,hz||1),-.5,.45);
+  let nx=b.x+dx/dist*st,ny=b.y+dy/dist*st,nz=b.z+dz/dist*st;
+  if(isBuildingAt(nx,ny,nz,MAP)){
+   // Contourner / survoler l'immeuble au lieu de le traverser
+   ny=Math.max(ny+6.0*dt,roofClear(MAP,nx,nz));
+   if(isBuildingAt(nx,ny,nz,MAP)){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(3,6);break}
+  }
+  b.x=nx;b.y=ny;b.z=nz;
+  if(hz>.08){const nh=Math.atan2(dx,dz);b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-3,3);b.hd=turnToward(b.hd,nh,6*dt)}
+  tp=clamp(Math.atan2(dy,hz||1),-.25,.22);tr=-clamp(b.turn*.14,-.22,.22);
   b.timer-=dt;if(b.timer<=0){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(5,9)}
   break}
  case 'land':{
   const pr=b.perch;if(!pr){b.state='fly';break}
   b.timer-=dt;const t=clamp(1-b.timer/b.landT,0,1),e=t*t*(3-2*t);
   b.x=b.lx+(pr.x-b.lx)*e;b.y=b.ly+(pr.y-b.ly)*e;b.z=b.lz+(pr.z-b.lz)*e;
-  // Orienter doucement vers l'avant du perchoir et remettre à plat
   const dx=pr.x-b.lx,dz=pr.z-b.lz;if(Math.hypot(dx,dz)>.1)b.hd=turnToward(b.hd,Math.atan2(dx,dz),5*dt);
-  lvlSpd=14;
+  lvlSpd=16;
   if(b.timer<=0){
    b.x=pr.x;b.y=pr.y;b.z=pr.z;b.gy=pr.y;b.pitch=0;b.roll=0;
    b.state='idle';b.onGround=true;b.timer=rnd(5,11);
@@ -608,12 +646,12 @@ function penser(b,dt,P,scare,MAP){
   }
   break}
  case 'idle':{
-  lvlSpd=14;
-  if(proche(b,P,scare)){decoller(b,P.x,P.z,true);break}
+  lvlSpd=16;
+  if(proche(b,P,scare)){decoller(b,P.x,P.z,true,MAP);break}
   b.subT-=dt;
   if(b.subT<=0){
    b.subT=rnd(2.2,4.8);
-   const r=Math.random(),k=r<.55?'peck':(r<.80?'idle':'cooing');
+   const r=Math.random(),k=r<.55?'peck':(r<.82?'idle':'cooing');
    if(k!==b.idleKey){b.idleKey=k;anim(b,k,true,false)}
   }
   b.timer-=dt;
@@ -636,16 +674,16 @@ function penser(b,dt,P,scare,MAP){
     }
     b.walkSteps=0;
    }
-   // Petit vol autour du carrefour (puis retour sur un trottoir)
-   const a=Math.random()*TAU;b.fx=Math.sin(a);b.fz=Math.cos(a);
+   const a=choisirCapLibre(b.x,b.y,b.z,Math.random()*TAU,MAP);
+   b.fx=Math.sin(a);b.fz=Math.cos(a);
    if(b.perch){b.perch.busy=false;b.perch=null}
-   b.state='takeoff';b.onGround=false;b.timer=clamp(dur('takeoff',.75)/b.ts,.42,.95);
+   b.state='takeoff';b.onGround=false;b.timer=clamp(dur('takeoff',.65)/b.ts,.38,.72);
    anim(b,'takeoff',false,false);
   }
   break}
  case 'walk':{
-  lvlSpd=14;
-  if(proche(b,P,scare)){decoller(b,P.x,P.z,true);break}
+  lvlSpd=16;
+  if(proche(b,P,scare)){decoller(b,P.x,P.z,true,MAP);break}
   b.timer-=dt;
   const t=clamp(1-b.timer/b.walkT,0,1);
   const dx=b.walkX-b.x,dz=b.walkZ-b.z;
@@ -661,10 +699,14 @@ function penser(b,dt,P,scare,MAP){
   break}
  case 'takeoff':{
   b.timer-=dt;
-  b.y+=4.8*dt;b.x+=b.fx*4.2*dt;b.z+=b.fz*4.2*dt;
-  b.hd=turnToward(b.hd,Math.atan2(b.fx,b.fz),10*dt);tp=.45;
+  // Montée franche au-dessus de la tête du joueur, sans se cabrer à la verticale
+  const nx=b.x+b.fx*3.4*dt,nz=b.z+b.fz*3.4*dt,ny=b.y+6.4*dt;
+  if(!isBuildingAt(nx,ny,nz,MAP)){b.x=nx;b.z=nz}
+  b.y=ny;
+  b.hd=turnToward(b.hd,Math.atan2(b.fx,b.fz),10*dt);
+  tp=.18; // le clip TakeOff contient déjà le cabrage, on reste doux
   if(b.timer<=0){
-   const alt=b.highFly?MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]):Math.max(b.y+rnd(3.5,7),MAP.g+rnd(6,12));
+   const alt=b.highFly?MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]):Math.max(b.y+rnd(3.5,7),MAP.g+rnd(8,14));
    demarrerVol(b,b.fx,b.fz,alt);
   }
   break}
@@ -729,7 +771,6 @@ A.update=function(dt){
  if(indoors||!built)return;
  const MAP=ctx.getMap();if(!MAP)return;
  dt=Math.min(Math.max(dt,0),.1);frame++;clock+=dt;
- // Sondage progressif des carrefours restants (3 par image) pour 0 saccade au démarrage
  if(crossCursor<crossings.length){
   const end=Math.min(crossings.length,crossCursor+3);
   for(;crossCursor<end;crossCursor++)probeCrossingSidewalks(crossings[crossCursor],MAP);
