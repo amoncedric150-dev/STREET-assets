@@ -675,9 +675,23 @@ PERSO.startLoad=function(){
   const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
 
-  const bones=[];
+  // Dans un GLB multi-maillages, plusieurs os enfants portent le même nom que leur os parent :
+  // on garde l'os structurel (celui qui a des enfants / le plus haut dans la hiérarchie) et on renomme les doublons feuilles
+  // pour que AnimationMixer et retarget animent tout le squelette (jambes, bras, t-shirt, chaussures) d'un bloc.
+  const bones=[], _boneByKey=new Map();let _dupId=0;
+  const _allBones=[];root.traverse(o=>{if(o.isBone)_allBones.push(o)});
+  _allBones.forEach(o=>{
+   const k=cle(o.name).toLowerCase(),prev=_boneByKey.get(k);
+   if(!prev){_boneByKey.set(k,o);bones.push(o);}
+   else{
+    // si le nouvel os a des enfants et pas l'ancien, on garde le nouvel os comme principal
+    if(o.children.length>prev.children.length){
+     const idx=bones.indexOf(prev);if(idx>=0)bones[idx]=o;
+     prev.name=prev.name+'__sub_'+(++_dupId);_boneByKey.set(k,o);
+    }else{o.name=o.name+'__sub_'+(++_dupId);}
+   }
+  });
   root.traverse(o=>{
-   if(o.isBone)bones.push(o);
    if(o.isMesh){
     o.frustumCulled=false;          // un mesh animé peut sortir de sa boîte de départ : on ne le masque jamais par erreur
     o.castShadow=false;o.receiveShadow=false;o.userData.noCast=true; // l'ombre au sol est déjà gérée par le jeu
@@ -703,7 +717,7 @@ PERSO.startLoad=function(){
    PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp,fl:par('leftfoot'),fr:par('rightfoot')}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
   let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
   {const hb=bones.find(b=>cle(b.name).toLowerCase()==='hips');if(hb){const hv=new THREE.Vector3();hb.getWorldPosition(hv);PERSO.hipsH=hv.y}}
-  PERSO.methode=null;
+  PERSO.methode=isFBX?null:'formule'; // GLB : conversion obligatoire des rotations de repos FBX -> GLB
   const mesurePose=()=>{holder.updateMatrixWorld(true);const g=n=>bones.find(b=>cle(b.name).toLowerCase()===n);const hp=g('hips'),nk=g('neck')||g('head'),lf=g('leftfoot'),rf=g('rightfoot');if(!hp||!nk||!lf||!rf)return null;
    const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),d=new THREE.Vector3();hp.getWorldPosition(a);nk.getWorldPosition(b);lf.getWorldPosition(c);rf.getWorldPosition(d);
    return{h:b.y-Math.min(c.y,d.y),u:b.clone().sub(a).normalize().y}}; // h = hauteur cou ↔ pieds · u = verticalité du buste (1 = droit)
