@@ -10,16 +10,16 @@
 const CFG={
  // Où chercher les fichiers : on essaie dans l'ordre (R2 d'abord, puis à côté de index.html)
  // Chaque fichier est cherché d'abord à son adresse R2 (liens complets), puis à côté de index.html en secours
- // perso1.fbx UNIQUEMENT : d'abord à son adresse R2, puis à côté de index.html en secours (plus d'ancien perso, plus de capsule)
  modele:[
   'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso1.fbx',
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/GTA%20PERSONNAGE/perso.fbx',
   'perso1.fbx'],
  anims:{
   idle:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/idle/Catwalk%20Idle%2002.fbx','Catwalk Idle 02.fbx'], // Idle « Catwalk Idle 02 » (R2 d'abord, puis à côté de index.html en secours)
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- hauteur:3.05,         // taille du joueur en mètres, mesurée sur les vrais sommets de la peau puis vérifiée (doit rester entre 3,0 et 3,1 m)
+ hauteur:3.1,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:-.025,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
@@ -45,8 +45,6 @@ const CFG={
  contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
- decoupeCheveux:false, // false : AUCUNE transparence sur aucun matériau (alphaTest = 0) · true : cils / cheveux gardent une découpe nette (alphaTest .5, sans mélange transparent) si leurs cartes d'alpha s'affichent en carrés pleins
- retargetDirect:'auto', // 'auto' : si le squelette est de type Mixamo (os « mixamorig… »), les rotations des animations sont COPIÉES telles quelles (même squelette = même repère : rien ne peut plier le corps) · true : toujours copie directe · false : ancien calcul de recalage entre deux poses de repos
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
 };
@@ -56,7 +54,16 @@ const warn=(...a)=>console.warn('[PERSO]',...a);
 
 function status(txt,ms){try{if(typeof msg!=='undefined'&&msg){msg.style.opacity=1;msg.textContent=txt;setTimeout(()=>{try{msg.style.opacity=0}catch(e){}},ms||6000)}}catch(e){}}
 
-// ---------- chargeurs : FBXLoader uniquement ----------
+// ---------- chargeurs ----------
+let gltfLoader=null;
+function getGLTF(){
+ if(gltfLoader)return gltfLoader;
+ gltfLoader=new THREE.GLTFLoader();
+ try{if(THREE.DRACOLoader){const d=new THREE.DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/');gltfLoader.setDRACOLoader(d)}}catch(e){warn('Draco',e)}
+ try{if(window.MeshoptDecoder)gltfLoader.setMeshoptDecoder(window.MeshoptDecoder)}catch(e){}
+ return gltfLoader;
+}
+
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
 function essayer(loader,noms,onok,onfail){
  const bases=[(typeof R2!=='undefined'?R2:''),''];
@@ -69,116 +76,6 @@ function essayer(loader,noms,onok,onfail){
  })();
 }
 const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(new Error('introuvable : '+noms.join(' / ')))));
-
-
-// ---------- textures : attendre leur chargement, réduire à 512 px (256 px pour les normales), libérer les images d'origine ----------
-// FBXLoader rend le modèle AVANT que ses images soient décodées : il faut donc attendre, sinon la réduction ne se fait jamais et les images pleine taille restent en mémoire (cause fréquente de plantage Safari).
-const TEXS=['map','normalMap','roughnessMap','metalnessMap','aoMap','bumpMap','emissiveMap'];
-const PIXEL='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
-const pause=ms=>new Promise(r=>setTimeout(r,ms));
-function texturesPretes(root,ms){
- return new Promise(ok=>{const t0=Date.now();
-  (function w(){let att=false;
-   root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;
-    for(const k of TEXS){const tx=m[k];if(!tx)continue;const im=tx.image;
-     if(!im||(typeof HTMLImageElement!=='undefined'&&im instanceof HTMLImageElement&&!(im.complete&&im.naturalWidth>0)))att=true}})});
-   if(!att||Date.now()-t0>ms)ok();else setTimeout(w,60)})()})}
-function libererImage(im){ // rend la mémoire de l'image d'origine (Safari garde sinon l'image décodée)
- try{
-  if(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap){im.close();return}
-  if(typeof HTMLImageElement!=='undefined'&&im instanceof HTMLImageElement){const u=im.src;im.onload=im.onerror=null;im.src=PIXEL;if(u&&u.indexOf('blob:')===0)URL.revokeObjectURL(u);return}
-  if(typeof HTMLCanvasElement!=='undefined'&&im instanceof HTMLCanvasElement){im.width=im.height=1}
- }catch(_){}}
-function reduireTextures(root){
- const G=new Map(),vus=new Set();
- root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;
-  for(const k of TEXS){const tx=m[k];if(!tx||vus.has(tx))continue;vus.add(tx);tx.anisotropy=k==='map'?2:1;
-   if(!tx.image)continue;let a=G.get(tx.image);if(!a){a=[];G.set(tx.image,a)}a.push({tx,mx:k==='map'?512:256})}})});
- G.forEach((a,im)=>{ // une image à la fois : le pic de mémoire reste bas
-  const w0=im.naturalWidth||im.width,h0=im.naturalHeight||im.height;if(!(w0&&h0))return;
-  const cv={};let tous=true;
-  a.forEach(({tx,mx})=>{
-   if(Math.max(w0,h0)<=mx){tous=false;return}
-   try{let c=cv[mx];
-    if(!c){const sc=mx/Math.max(w0,h0),w=Math.max(1,Math.round(w0*sc)),h=Math.max(1,Math.round(h0*sc));c=document.createElement('canvas');c.width=w;c.height=h;const cx=c.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);cv[mx]=c}
-    tx.image=c;tx.needsUpdate=true}catch(e){tous=false;warn('texture',e)}});
-  if(tous)libererImage(im)})}
-function libererSource(src){ // un FBX d'animation n'est plus utile une fois les pistes copiées : on rend sa mémoire
- try{src.traverse(o=>{if(o.geometry&&o.geometry.dispose)o.geometry.dispose();
-  if(o.material)[].concat(o.material).forEach(m=>{if(!m)return;for(const k of TEXS){const tx=m[k];if(tx){if(tx.image)libererImage(tx.image);if(tx.dispose)tx.dispose()}}if(m.dispose)m.dispose()})})}catch(_){}}
-
-
-// ---------- calibrage d'orientation : on MESURE la vraie pose (Idle) et on redresse le corps s'il reste couché / de travers après le retarget ----------
-// Le défaut vient d'une différence de repère entre la pose de repos du FBX et celle des animations : il se corrige en tournant l'os « Hips » d'une rotation fixe (dans son repère local), pour TOUTES les animations.
-const _Y=new THREE.Vector3(0,1,0);
-function fixHanches(clip,hips,E){ // pistes de rotation du bassin : q ← q · E
- const t=clip.tracks.find(t=>t.name===hips.name+'.quaternion');if(!t)return;
- const v=t.values,a=new THREE.Quaternion();
- for(let j=0;j<v.length;j+=4){a.set(v[j],v[j+1],v[j+2],v[j+3]).multiply(E).normalize();v[j]=a.x;v[j+1]=a.y;v[j+2]=a.z;v[j+3]=a.w}}
-function calibrer(root,holder,bones,mixer,act){
- const B={};bones.forEach(b=>{B[cle(b.name).toLowerCase()]=b});
- const hips=B.hips,head=B.head||B.neck,lu=B.leftupleg,ru=B.rightupleg;
- if(!hips||!head||!lu||!ru||!act)return null;
- const mesure=()=>{ // pose Idle à t = 0 : « haut du corps » et « côté gauche » dans le repère du holder
-  act.setEffectiveWeight(1);act.time=0;mixer.update(0);holder.updateMatrixWorld(true);
-  const H=new THREE.Vector3(),T=new THREE.Vector3(),L=new THREE.Vector3(),R=new THREE.Vector3();
-  hips.getWorldPosition(H);head.getWorldPosition(T);lu.getWorldPosition(L);ru.getWorldPosition(R);
-  const u=T.sub(H),l=L.sub(R);if(u.lengthSq()<1e-10||l.lengthSq()<1e-10)return null;
-  u.normalize();l.addScaledVector(u,-l.dot(u));if(l.lengthSq()<1e-10)return null;l.normalize();return{u,l}};
- const ecart=m=>{const Rt=new THREE.Quaternion().setFromUnitVectors(m.u,_Y),l2=m.l.clone().applyQuaternion(Rt);l2.y=0;
-  return{tilt:m.u.angleTo(_Y),phi:l2.lengthSq()>1e-8?Math.atan2(-l2.z,l2.x):0,Rt}};
- const m0=mesure();if(!m0){act.setEffectiveWeight(0);return null}
- const e0=ecart(m0),D=Math.PI/180;let e1=e0,fait=false;
- if(e0.tilt>20*D||Math.abs(e0.phi)>46*D){ // clairement couché ou de travers (une légère inclinaison naturelle de l'Idle n'est pas touchée)
-  const Rf=new THREE.Quaternion().setFromAxisAngle(_Y,Math.abs(e0.phi)>46*D?-e0.phi:0).multiply(e0.Rt);
-  const Hq=hips.getWorldQuaternion(new THREE.Quaternion()),E=Hq.clone().invert().multiply(Rf).multiply(Hq).normalize();
-  fixHanches(act.getClip(),hips,E);
-  const m1=mesure();e1=m1?ecart(m1):e0;
-  if(m1&&e1.tilt+Math.abs(e1.phi)<e0.tilt+Math.abs(e0.phi)){PERSO.hipsFix=E;PERSO.hipsBone=hips;fait=true}
-  else{fixHanches(act.getClip(),hips,E.clone().invert());e1=e0}} // la correction n'améliore rien : on l'annule
- act.setEffectiveWeight(0);
- return{avant:Math.round(e0.tilt/D),lacet:Math.round(e0.phi/D),apres:Math.round(e1.tilt/D),fait}}
-
-
-// ---------- anti-déchirure : détecte les triangles de la peau étirés à l'extrême (pointes qui « s'envolent ») et les rattache aux os de leurs voisins ----------
-// Cause typique : des sommets (bottes, bas de pantalon, veste) rattachés à un os trop lointain ou à de mauvais poids. On compare chaque arête dans la pose Idle et dans la pose d'origine : une arête devenue plus de 4 fois plus longue est une déchirure.
-function reparerPeau(root,holder,mixer,act){
- const res={total:0,txt:[]};if(!act)return res;
- act.setEffectiveWeight(1);act.time=0;mixer.update(0);holder.updateMatrixWorld(true);
- root.traverse(o=>{
-  if(!o.isSkinnedMesh||!o.geometry||!o.skeleton)return;
-  const g=o.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,sw=g.attributes.skinWeight;
-  if(!pa||!si||!sw||pa.count<3)return;
-  const n=pa.count,idx=g.index?g.index.array:null,nc=idx?idx.length:n,bind=new Float32Array(3*n),pos=new Float32Array(3*n),v=new THREE.Vector3();
-  let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
-  for(let i=0;i<n;i++){v.fromBufferAttribute(pa,i);bind[3*i]=v.x;bind[3*i+1]=v.y;bind[3*i+2]=v.z;
-   if(v.x<mn[0])mn[0]=v.x;if(v.y<mn[1])mn[1]=v.y;if(v.z<mn[2])mn[2]=v.z;if(v.x>mx[0])mx[0]=v.x;if(v.y>mx[1])mx[1]=v.y;if(v.z>mx[2])mx[2]=v.z}
-  const sz=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);if(!(sz>0))return;
-  const poser=()=>{o.skeleton.update();for(let i=0;i<n;i++){v.set(bind[3*i],bind[3*i+1],bind[3*i+2]);if(o.applyBoneTransform)o.applyBoneTransform(i,v);else if(o.boneTransform)o.boneTransform(i,v);pos[3*i]=v.x;pos[3*i+1]=v.y;pos[3*i+2]=v.z}};
-  const d=(A,p,q)=>Math.hypot(A[3*p]-A[3*q],A[3*p+1]-A[3*q+1],A[3*p+2]-A[3*q+2]);
-  const detecter=()=>{const fl=new Uint8Array(n);let c=0;
-   for(let t=0;t+2<nc;t+=3){const tri=idx?[idx[t],idx[t+1],idx[t+2]]:[t,t+1,t+2];
-    for(let k=0;k<3;k++){const p=tri[k],q=tri[(k+1)%3],pl=d(pos,p,q);
-     if(pl>sz*.01&&pl>4*Math.max(d(bind,p,q),sz*.002)){if(!fl[p]){fl[p]=1;c++}if(!fl[q]){fl[q]=1;c++}}}}
-   return{fl,c}};
-  const corriger=fl=>{const bad=[],ok=[];for(let i=0;i<n;i++)(fl[i]?bad:ok).push(i);if(!bad.length||!ok.length)return;
-   const pas=Math.max(1,Math.ceil(ok.length*bad.length/4e7));
-   for(const b of bad){let best=-1,bd=1e30;
-    for(let k=0;k<ok.length;k+=pas){const j=ok[k],dx=bind[3*j]-bind[3*b],dy=bind[3*j+1]-bind[3*b+1],dz=bind[3*j+2]-bind[3*b+2],d2=dx*dx+dy*dy+dz*dz;if(d2<bd){bd=d2;best=j}}
-    if(best>=0){si.setXYZW(b,si.getX(best),si.getY(best),si.getZ(best),si.getW(best));sw.setXYZW(b,sw.getX(best),sw.getY(best),sw.getZ(best),sw.getW(best))}}
-   si.needsUpdate=true;sw.needsUpdate=true};
-  let premier=0,os={};
-  for(let pass=0;pass<3;pass++){
-   poser();const r=detecter();
-   if(!r.c)break;
-   if(pass===0){premier=r.c;
-    for(let i=0;i<n;i++)if(r.fl[i]){let bk=0,bw=-1;for(let k=0;k<4;k++){const w=k===0?sw.getX(i):k===1?sw.getY(i):k===2?sw.getZ(i):sw.getW(i);if(w>bw){bw=w;bk=k}}
-     const bi=bk===0?si.getX(i):bk===1?si.getY(i):bk===2?si.getZ(i):si.getW(i),b=o.skeleton.bones[bi],nm=b?cle(b.name):'?';os[nm]=(os[nm]||0)+1}
-    if(r.c>n*.05){res.txt.push((o.name||'mesh')+' : '+r.c+' (trop, ignoré)');return}}
-   corriger(r.fl)}
-  if(premier){res.total+=premier;const top=Object.keys(os).sort((a,b)=>os[b]-os[a])[0];res.txt.push((o.name||'mesh')+' : '+premier+' ['+top+']')}});
- act.setEffectiveWeight(0);
- return res}
 
 // ---------- retargeting : « mixamorig:Hips » (FBX) -> os réel du personnage (« mixamorig9:Hips ») ----------
 const BM={hips:'Hips',spine1:'Spine',spine2:'Spine1',spine3:'Spine2',neck:'Neck',head:'Head'};
@@ -194,9 +91,8 @@ function relQ(o,root,out){
 // (avant : elle était relue à chaque chargement de clip, donc pendant que « idle » jouait déjà → bras repliés dans le dos)
 function relever(root,bones){
  root.updateMatrixWorld(true);
- const ref=root.parent||root; // repère du holder : il INCLUT le redressement du modèle (sinon un FBX exporté couché reste animé « couché »)
  const m=new Map();
- bones.forEach(b=>m.set(b,{W:relQ(b,ref,new THREE.Quaternion()),P:relQ(b.parent,ref,new THREE.Quaternion())}));
+ bones.forEach(b=>m.set(b,{W:relQ(b,root,new THREE.Quaternion()),P:relQ(b.parent,root,new THREE.Quaternion())}));
  return m}
 function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
  // Formule : q_cible = Pcible⁻¹ · Psource · q_source · Wsource⁻¹ · Wcible
@@ -215,7 +111,7 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
   if(!bone){perdus++;return}
   const nt=t.clone();nt.name=bone.name+'.quaternion';
   const sb=srcPar.get(k),rt=rest&&rest.get(bone);
-  if(!CFG._direct&&sb&&rt){
+  if(sb&&rt){
    const Ps=relQ(sb.parent,srcRoot,new THREE.Quaternion()),Ws=relQ(sb,srcRoot,new THREE.Quaternion());
    const left=rt.P.clone().invert().multiply(Ps),right=Ws.clone().invert().multiply(rt.W);
    const v=nt.values;
@@ -272,7 +168,6 @@ function standard(m){
  if(!m||m.isMeshStandardMaterial||m.isMeshPhysicalMaterial)return m;
  // matériau « sans lumière » (Basic / unlit) : on le remplace par un matériau éclairé en gardant la texture
  const n=new THREE.MeshStandardMaterial({name:m.name,map:m.map||null,normalMap:m.normalMap||null,normalScale:m.normalScale?m.normalScale.clone():new THREE.Vector2(1,1),color:m.color?m.color.clone():new THREE.Color(1,1,1),transparent:!!m.transparent,opacity:m.opacity,alphaTest:m.alphaTest||0,side:m.side,roughness:.75,metalness:0});
- try{m.dispose()}catch(e){}
  return n}
 function eclairer(m){
  if(!m)return;
@@ -534,17 +429,17 @@ PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage 
 
 // On attend que la ville soit construite avant de charger le personnage : jamais deux gros chargements en même temps (mémoire de l'iPhone)
 function villePrete(){return new Promise(ok=>{const t0=Date.now();(function w(){let pret=false;try{pret=!!MAP}catch(e){}
- if(pret||Date.now()-t0>90000)setTimeout(ok,pret?250:1500);else setTimeout(w,500)})()})}
+ if(pret||Date.now()-t0>90000)setTimeout(ok,1500);else setTimeout(w,500)})()})}
 
 PERSO._started=false;
 PERSO.initPlayer=function(P){PERSO.P=P;};
 PERSO.startLoad=function(){
  const P=PERSO.P;if(!P||PERSO._started)return PERSO.pret;PERSO._started=true;
- if(typeof THREE==='undefined'||!THREE.FBXLoader){warn('FBXLoader absent');PERSO._fini();return PERSO.pret}
- const mLoader=new THREE.FBXLoader();
- // séquentiel : on ne démarre qu'une fois la ville construite (écran #boot encore affiché), jamais en parallèle
- villePrete().then(()=>charger(mLoader,CFG.modele)).then(fbxRoot=>{
-  const root=fbxRoot;
+ const isFBX=CFG.modele.some(u=>/\.fbx(\?|$)/i.test(u));
+ const mLoader=isFBX?(THREE.FBXLoader?new THREE.FBXLoader():null):getGLTF();
+ if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
+ charger(mLoader,CFG.modele).then(gltf=>{
+  const root=gltf.scene||gltf;
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
   // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
@@ -556,7 +451,7 @@ PERSO.startLoad=function(){
     if(vt2.lengthSq()>1e-6){const ang=Math.atan2(vt2.x,vt2.z);if(Math.abs(ang)>.1){root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-ang));holder.updateMatrixWorld(true)}}}}
   const skinnedBox=()=>{let mnY=1e9,mxY=-1e9;const vv=new THREE.Vector3();holder.updateMatrixWorld(true);
    root.traverse(o=>{if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;if(o.skeleton)o.skeleton.update();
-    const pa=o.geometry.attributes.position,st=Math.max(1,Math.ceil(pa.count/40000)); // quasi tous les sommets (40 000 au plus par pièce) : vraie taille, pas une estimation
+    const pa=o.geometry.attributes.position,st=Math.max(1,Math.floor(pa.count/600));
     for(let i=0;i<pa.count;i+=st){vv.fromBufferAttribute(pa,i);if(o.applyBoneTransform)o.applyBoneTransform(i,vv);else if(o.boneTransform)o.boneTransform(i,vv);vv.applyMatrix4(o.matrixWorld);if(vv.y<mnY)mnY=vv.y;if(vv.y>mxY)mxY=vv.y}});
    if(mnY>mxY){const b=new THREE.Box3().setFromObject(root);return{mnY:b.min.y,mxY:b.max.y}}return{mnY,mxY}};
   const box=skinnedBox(),h=box.mxY-box.mnY;
@@ -564,9 +459,6 @@ PERSO.startLoad=function(){
   const s=CFG.hauteur/h;root.scale.multiplyScalar(s);
   holder.updateMatrixWorld(true);
   const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
-  {const b3=skinnedBox(),h3=b3.mxY-b3.mnY; // vérification : la taille réelle doit être dans 3,0 – 3,1 m, sinon une seconde correction
-   if(h3>0&&(h3<3.0||h3>3.1)){root.scale.multiplyScalar(CFG.hauteur/h3);holder.updateMatrixWorld(true);const b4=skinnedBox();root.position.y-=b4.mnY;holder.updateMatrixWorld(true)}
-   log('taille finale',(skinnedBox().mxY-skinnedBox().mnY).toFixed(3),'m')}
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
 
   const bones=[];
@@ -580,14 +472,14 @@ PERSO.startLoad=function(){
     const ms=[].concat(o.material);
     ms.forEach(m=>{
      if(!m)return;
-     eclairer(m);m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null;m.blending=THREE.NormalBlending; // aucune transparence : corps, habits, cheveux
-     // (réduction des textures à 512 / 256 px : plus bas, reduireTextures(), une fois les images chargées)
+     eclairer(m);if(!/lash|hair|cil/i.test(m.name||'')){m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null}
+     for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?512:256;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
      if(m.normalMap&&m.normalScale&&!m.userData.relief&&CFG.reliefHabits!==1){m.userData.relief=1;m.normalScale.multiplyScalar(CFG.reliefHabits)} // plis un peu plus marqués
      lumiere(m);
-     if(CFG.decoupeCheveux&&/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
+     if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
      m.needsUpdate=true})}
   });
   if(!bones.length)throw new Error('aucun os dans le modèle');
@@ -597,7 +489,6 @@ PERSO.startLoad=function(){
    PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp,fl:par('leftfoot'),fr:par('rightfoot')}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
   let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
   {const hb=bones.find(b=>cle(b.name).toLowerCase()==='hips');if(hb){const hv=new THREE.Vector3();hb.getWorldPosition(hv);PERSO.hipsH=hv.y}}
-  CFG._direct=CFG.retargetDirect==='auto'?bones.some(b=>/mixamorig/i.test(b.name)):!!CFG.retargetDirect;
   const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
 
   // animations (FBX)
@@ -607,7 +498,6 @@ PERSO.startLoad=function(){
   const mixer=new THREE.AnimationMixer(root);
   const ajouter=(k,clip,src)=>{if(!clip)return;
    const rc=retarget(clip,bones,k,src,root,REST);
-   if(PERSO.hipsFix&&PERSO.hipsBone)fixHanches(rc,PERSO.hipsBone,PERSO.hipsFix); // même redressement que l'Idle pour la marche et la course
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
    if(k==='walk'||k==='run'){try{PERSO.bob=PERSO.bob||{};PERSO.bob[k]=courbeRebond(clip,src,PERSO.hipsH);log('rebond',k,PERSO.bob[k]?(PERSO.bob[k].pp*100).toFixed(1)+' cm':'aucun')}catch(e){warn('rebond',e)}}
    if(k==='walk'||k==='run'){try{PERSO.cont=PERSO.cont||{};PERSO.cont[k]=phasesContact(rc,root,holder,bones)}catch(e){warn('appuis de pied',e)}}
@@ -616,23 +506,18 @@ PERSO.startLoad=function(){
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
    PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
-   {const a0=PERSO.actions.idle||Object.values(PERSO.actions)[0];let c=null,rp=null;
-    try{c=calibrer(root,holder,bones,mixer,a0);PERSO.calib=c}catch(e){warn('calibrage',e)}
-    try{rp=reparerPeau(root,holder,mixer,a0)}catch(e){warn('anti-déchirure',e)}
-    status((c?'Orientation : inclinaison '+c.avant+'°, lacet '+c.lacet+'°'+(c.fait?' → corrigée, reste '+c.apres+'°':' (rien à corriger)')+' · ':'')+'animations : '+(CFG._direct?'copie directe':'recalage calculé')+' · peau : '+(rp&&rp.total?rp.total+' sommets déchirés réparés ['+rp.txt.join(' ; ')+']':'aucun sommet déchiré'),12000)}
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
    PERSO.cur.play();
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
-   PERSO.holder.visible=false;PERSO._fr=0;PERSO.ready=true};
-  return texturesPretes(root,8000).then(()=>{reduireTextures(root)}).then(()=>pause(150)).then(()=>noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
-   .then(o=>{ajouter(k,o.animations&&o.animations[0],o);libererSource(o);if(k==='idle')montrer()})
-   .catch(e=>warn('animation',k,e.message))),Promise.resolve()))
+   PERSO.ready=true};
+  return noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
+   .then(o=>{ajouter(k,o.animations&&o.animations[0],o);if(k==='idle')montrer()})
+   .catch(e=>warn('animation',k,e.message))),Promise.resolve())
    .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
- }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} 
- status('Personnage : '+e.message,20000)});
- return PERSO.pret; // l'écran de chargement attend CETTE promesse : sans ce return, #boot disparaissait tout de suite et le personnage arrivait après
+ }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
+ status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
 };
 
 // ---------- à appeler à chaque image ----------
@@ -645,7 +530,6 @@ PERSO.ombre=function(on,g,kx,kz,op){
 
 PERSO.update=function(P,dt){
  if(!PERSO.ready)return;
- PERSO._fr++;if(PERSO._fr===5)PERSO.holder.visible=true; // visible à partir de la 5e image (même si le calage du sol échoue)
  dt=Math.min(Math.max(dt,0),.05); // une image trop longue ne fait plus « sauter » l'animation
  const A=PERSO.actions,v=P.spd||0,keys=Object.keys(A);
  // le jeu lisse déjà l'accélération et le freinage (inertie) : l'animation suit donc la VRAIE vitesse du corps, sans retard au freinage (sinon les jambes continuent de courir alors que le corps ralentit = pieds qui glissent)
@@ -749,7 +633,7 @@ PERSO.update=function(P,dt){
   const ecart=THREE.MathUtils.clamp(bUse+PERSO.base-CFG.contactSol,-.3,.3);
   const arret=(wantK==='idle');
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
-  PERSO.base-=ecart*(PERSO._fr<=4?1:(1-Math.exp(-r*dt))); // 3 premières images : calage immédiat sur le sol (plus de « chute » à l'apparition)
+  PERSO.base-=ecart*(1-Math.exp(-r*dt));
   PERSO.model.position.y=PERSO.base+bob;
   // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
   // 1) chaque pied dont la semelle approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol) · un pied enfoncé dans le sol est remonté
