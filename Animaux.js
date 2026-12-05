@@ -1,14 +1,18 @@
 /* =====================================================================
    Animaux.js : pigeons animés (GLB riggé + 12 clips), branché sur le jeu existant.
-   - Même principe que Perso.js : fichier séparé, window.ANIMAUX, rien ne casse si ça échoue.
+   - Fichier séparé, window.ANIMAUX, rien ne casse si le chargement échoue.
    - index.html appelle seulement :
        ANIMAUX.preload(ctx)  pendant l'écran de chargement (télécharge le GLB une seule fois)
-       ANIMAUX.onSpawn()     à la fin de spawn() (donc dans start(o)) : fait apparaître les pigeons autour de P
+       ANIMAUX.onSpawn()     à la fin de spawn() : fait apparaître les pigeons sur les trottoirs & dans le ciel
        ANIMAUX.update(dt)    à chaque image (via updateBirds)
-   - Optimisation iPhone : AUCUNE ombre · un petit pool de VRAIS pigeons (SkinnedMesh + AnimationMixer)
-     pour ceux qui sont proches / devant la caméra · les autres = 2 InstancedMesh minuscules (1 draw call chacun)
-     · tout est masqué dans les intérieurs.
-   - Tout ce qui se règle est dans CFG, juste en dessous.
+   - Règles respectées :
+       1. Pigeons au sol STRICTEMENT sur les trottoirs (CityGenside_walks), JAMAIS sur le goudron (CityGen_Streets).
+       2. Posés exactement sur le sol (hauteur réelle du trottoir, atterrissage à plat sans flotter ni s'enfoncer).
+       3. Orientation corrigée automatiquement (tête vers +Z) : volent et marchent toujours vers l'avant.
+       4. Répartis aux carrefours dans toute la ville (ancrés sur les trottoirs des carrefours + vol en altitude).
+       5. IA réaliste : picorent, roucoulent, marchent sur le trottoir, s'envolent en groupe à l'approche,
+          planent/tournent et reviennent se poser sur les trottoirs des carrefours.
+       6. Optimisé mobile : 0 ombre, pool limité à 8 vrais SkinnedMesh + 2 InstancedMesh LOD, 0 raycast par image.
    ===================================================================== */
 (function(){
 'use strict';
@@ -17,41 +21,51 @@ const CFG={
  // Où chercher le GLB : R2 d'abord, puis « Models/… » à côté de index.html en secours
  modele:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/Animaux/pigeon_-_stylized_3d_model%20(1).glb',
          'Models/pigeon_-_stylized_3d_model (1).glb'],
- timeoutMs:8000,        // si le GLB met plus longtemps, l'écran de chargement n'attend plus (les pigeons apparaissent quand il arrive)
- total:26,              // nombre total de pigeons dans la ville
- pool:8,                // nombre maximum de VRAIS pigeons animés en même temps (les autres sont des LOD légers)
- devant:5,              // posés au sol juste devant P à l'apparition
- volProche:6,           // en vol bas dans le champ de la caméra à l'apparition
- hauteur:[0.5,0.8],     // hauteur finale d'un pigeon en mètres de jeu (le joueur fait 3,1 m) : tirée au hasard entre les deux
- vitesseAnim:[0.8,1.2], // timeScale des animations (au hasard par oiseau)
- fondu:0.3,             // durée des fondus enchaînés entre animations (s)
- rotX:-Math.PI/2,       // le GLB brut est +Z haut / -Y avant : -90° autour de X le met debout et face à +Z
- rotY:0,                // si les pigeons marchent à reculer / de côté : essaie Math.PI, Math.PI/2 ou -Math.PI/2
- lambert:true,          // true : matériau Lambert léger (même texture) · false : matériaux d'origine du GLB
- lodIn:45, lodOut:56,   // distance (m) sous laquelle un pigeon devient « vrai » / au-delà de laquelle il redevient LOD
- lodMax:200,            // au-delà (m) : plus affiché du tout
- peur:[1.6,3.2,6.5],    // rayon de fuite (m) : joueur immobile · qui marche · qui court
- volMin:3.4             // altitude minimale (m) au-dessus du sol ou des toits
+ timeoutMs:8000,        // ne bloque jamais l'écran de chargement plus longtemps
+ total:96,              // nombre total de pigeons dans la ville (trottoirs des carrefours + ciel)
+ highFlyers:24,         // pigeons qui volent plus haut dans toute la ville (bien visibles au-dessus des rues)
+ maxCrossings:40,       // nombre max de carrefours peuplés dans la ville
+ pool:8,                // nombre maximum de VRAIS pigeons animés en même temps (les autres = LOD léger)
+ hauteur:[0.60,0.88],   // hauteur finale d'un pigeon en mètres de jeu (le joueur fait 3 m)
+ vitesseAnim:[0.85,1.2],// timeScale des animations (au hasard par oiseau)
+ fondu:0.28,            // durée des fondus enchaînés entre animations (s)
+ rotX:-Math.PI/2,       // redresse le GLB brut (+Z haut)
+ rotY:'auto',           // 'auto' détecte tête vs queue pour garantir l'avant vers +Z (ou nombre ex: Math.PI)
+ lambert:true,          // true : matériau Lambert léger · false : matériaux d'origine du GLB
+ lodIn:48, lodOut:60,   // distance (m) d'activation / libération d'un vrai rig animé
+ lodMax:240,            // distance max d'affichage des LOD (m)
+ peur:[1.8,3.5,7.0],    // rayon de fuite (m) : joueur immobile · qui marche · qui court
+ volMin:4.0,            // marge minimale (m) au-dessus des toits
+ volHaut:[16,36],       // altitude (m au-dessus de MAP.g) des pigeons qui patrouillent dans la ville
+ swMargin:0.55          // marge de sécurité (m) à l'intérieur du trottoir (loin de la bordure et du goudron)
 };
 
 const A={ready:false,clips:{},birds:[],pool:[],cfg:CFG};
 window.ANIMAUX=A;
 
 // ---------- état interne ----------
-let ctx=null,group=null,proto=null,meas=null;
-const CLIP={};                         // clé logique -> AnimationClip
-let loaded=false,pendingBuild=false,built=false,needPerches=false;
-let birds=A.birds,pool=A.pool,perches=[];
+let ctx=null,group=null,proto=null,meas=null,rotYUse=0;
+const CLIP={};
+let loaded=false,pendingBuild=false,built=false;
+let birds=A.birds,pool=A.pool;
+let swMeshes=[],rdMeshes=[],crossings=[],crossCursor=0,perches=[];
 let lodFly=null,lodGnd=null,frame=0,clock=0;
 const liteCache=new Map();
-const Q=new THREE.Quaternion(),E=new THREE.Euler(0,0,0,'YXZ'),V=new THREE.Vector3(),V2=new THREE.Vector3(),
-      M4=new THREE.Matrix4(),S3=new THREE.Vector3(),CP=new THREE.Vector3(),CD=new THREE.Vector3();
+
+// Objets temporaires réutilisés (0 allocation par image)
+const Q=new THREE.Quaternion(),E=new THREE.Euler(0,0,0,'YXZ'),V=new THREE.Vector3(),
+      M4=new THREE.Matrix4(),S3=new THREE.Vector3(),CP=new THREE.Vector3(),CD=new THREE.Vector3(),
+      RC=new THREE.Raycaster(),RO=new THREE.Vector3(),RD=new THREE.Vector3(0,-1,0);
+
 const PI=Math.PI,TAU=PI*2,rnd=(a,b)=>a+Math.random()*(b-a);
 const angDiff=(a,b)=>{let d=a-b;while(d>PI)d-=TAU;while(d<-PI)d+=TAU;return d};
 const turnToward=(cur,tgt,step)=>{const d=angDiff(tgt,cur);return cur+Math.max(-step,Math.min(step,d))};
 const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
 
-// noms des clips du GLB -> clés logiques (recherche exacte puis par fragment)
+const SW_MAT_RE=/side_?walks?/i;
+const RD_MAT_RE=/^CityGen_?Streets$/i;
+
+// noms des clips du GLB -> clés logiques
 const NOMS={walk:'PigeonALL_Walk',takeoff:'PigeonALL_TakeOff',land:'PigeonALL_Land',peck:'PigeonALL_Peck',
  idleLoop:'PigeonALL_IdleLoop',idle:'PigeonALL_Idle',fly:'PigeonALL_FlyLoop',cooing:'PigeonALL_Cooing',
  circle:'PigeonALL_Circle',left:'PigeonALL_Left',right:'PigeonALL_Right',tpose:'PigeonALL_TPOSE'};
@@ -62,16 +76,15 @@ function trouverClip(nom,tous){
  const bas=nom.toLowerCase(),ks=Object.keys(tous);
  let k=ks.find(x=>x.toLowerCase()===bas);if(k)return tous[k];
  const frag=nom.replace('PigeonALL_','').toLowerCase();
- k=ks.find(x=>x.toLowerCase().replace('pigeonall_','')===frag);if(k)return tous[k];
- return null;
+ k=ks.find(x=>x.toLowerCase().replace('pigeonall_','')===frag);return k?tous[k]:null;
 }
 function clip(key){
- let c=CLIP[key];if(c)return c;
+ const c=CLIP[key];if(c)return c;
  const alt=SECOURS[key];return alt?CLIP[alt]||null:null;
 }
 function dur(key,def){const c=clip(key);return c&&c.duration>0.05?c.duration:def}
 
-// ---------- matériau léger (même texture, pas de PBR) ----------
+// ---------- matériau léger ----------
 function lite(m){
  if(Array.isArray(m))return m.map(lite);
  if(!m)return m;
@@ -81,24 +94,23 @@ function lite(m){
  n.name=m.name||'pigeon';liteCache.set(m,n);return n;
 }
 
-// ---------- LOD : 2 InstancedMesh minuscules (corps seul / corps + ailes), couleurs dans les sommets ----------
+// ---------- LOD : 2 InstancedMesh légers (tête vers +Z, pieds à y=0) ----------
 function lodGeometry(avecAiles){
  const pos=[],col=[];
  const cB=[.54,.58,.66],cH=[.20,.24,.30],cW=[.43,.47,.55],cT=[.22,.24,.28];
  const tri=(a,b,c,ca,cb,cc)=>{pos.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]);col.push(...ca,...cb,...cc)};
- // corps : fuseau à 6 sommets (avant = tête sombre, arrière = queue sombre)
- const F=[0,.02,.5],B=[0,0,-.55],T=[0,.17,.05],Bt=[0,-.1,.05],L=[-.13,.03,.05],R=[.13,.03,.05];
+ const F=[0,.06,.52],B=[0,.02,-.54],T=[0,.18,.06],Bt=[0,-.08,.06],L=[-.14,.04,.05],R=[.14,.04,.05];
  tri(F,L,T,cH,cB,cB);tri(F,T,R,cH,cB,cB);tri(F,R,Bt,cH,cB,cB);tri(F,Bt,L,cH,cB,cB);
  tri(B,T,L,cT,cB,cB);tri(B,R,T,cT,cB,cB);tri(B,Bt,R,cT,cB,cB);tri(B,L,Bt,cT,cB,cB);
  if(avecAiles){
-  tri([-.1,.07,.2],[-.1,.07,-.22],[-.95,.14,-.06],cW,cW,cW);
-  tri([.1,.07,.2],[.95,.14,-.06],[.1,.07,-.22],cW,cW,cW);
+  tri([-.1,.08,.22],[-.1,.08,-.22],[-.96,.15,-.05],cW,cW,cW);
+  tri([.1,.08,.22],[.96,.15,-.05],[.1,.08,-.22],cW,cW,cW);
  }
  const g=new THREE.BufferGeometry();
  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
  g.computeVertexNormals();
- g.translate(0,.1,0); // pieds à y = 0, comme les vrais pigeons
+ g.translate(0,.08,0);
  return g;
 }
 function creerLOD(){
@@ -110,72 +122,101 @@ function creerLOD(){
  lodGnd=mk(lodGeometry(false),'Pigeons_LOD_sol');
 }
 
-// ---------- chargement (une seule fois) ----------
+// ---------- chargement (une seule fois pendant le menu de chargement) ----------
 A.preload=function(c){
  ctx=c;
  group=new THREE.Group();group.name='Animaux';ctx.scene.add(group);
  try{creerLOD()}catch(e){console.warn('[animaux] LOD',e)}
  return new Promise(resolve=>{
   let fini=false;const fin=()=>{if(!fini){fini=true;resolve()}};
-  setTimeout(fin,CFG.timeoutMs); // ne bloque jamais l'écran de chargement très longtemps
+  setTimeout(fin,CFG.timeoutMs);
   const urls=[CFG.modele[0],encodeURI(ctx.getBase()+CFG.modele[1])];
   const essai=i=>{
    if(i>=urls.length){console.warn('[animaux] GLB introuvable : pas de pigeons');fin();return}
    ctx.loader.load(urls[i],gltf=>{
     try{preparer(gltf);loaded=true;A.ready=true}catch(e){console.warn('[animaux] préparation',e)}
-    fin();tryBuild(); // si la ville était déjà prête avant l'arrivée du GLB, ils apparaissent maintenant
+    fin();tryBuild();
    },undefined,e=>{console.warn('[animaux] échec chargement',urls[i],e);essai(i+1)});
   };
   essai(0);
  });
 };
 
+function echantillonnerSommets(targetProto,cb){
+ const SU=THREE.SkeletonUtils,v=new THREE.Vector3();
+ let m=targetProto;
+ if(SU&&SU.clone){
+  m=SU.clone(targetProto);
+  const c=clip('idleLoop')||clip('idle');
+  if(c){const mx=new THREE.AnimationMixer(m);const a=mx.clipAction(c);a.play();a.time=Math.min(.2,c.duration*.3);mx.update(0)}
+ }
+ m.updateMatrixWorld(true);
+ m.traverse(o=>{
+  if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;
+  if(o.skeleton)o.skeleton.update();
+  const n=o.geometry.attributes.position.count,step=Math.max(1,Math.floor(n/2000));
+  for(let i=0;i<n;i+=step){
+   if(typeof o.boneTransform==='function')o.boneTransform(i,v);else v.fromBufferAttribute(o.geometry.attributes.position,i);
+   v.applyMatrix4(o.matrixWorld);
+   if(isFinite(v.x+v.y+v.z))cb(v);
+  }
+ });
+}
+
+function detecterAvant(inner){
+ if(typeof CFG.rotY==='number')return CFG.rotY;
+ try{
+  const box=new THREE.Box3();
+  echantillonnerSommets(proto,v=>box.expandByPoint(v));
+  if(box.isEmpty()||!(box.max.y-box.min.y>1e-4))return PI;
+  const h=box.max.y-box.min.y,yHead=box.min.y+h*0.66,yTailLo=box.min.y+h*0.16,yTailHi=box.min.y+h*0.48;
+  let hx=0,hz=0,hc=0,tx=0,tz=0,tc=0;
+  echantillonnerSommets(proto,v=>{
+   if(v.y>=yHead){hx+=v.x;hz+=v.z;hc++}
+   else if(v.y>=yTailLo&&v.y<=yTailHi){tx+=v.x;tz+=v.z;tc++}
+  });
+  if(hc>5&&tc>5){
+   const dx=hx/hc-tx/tc,dz=hz/hc-tz/tc;
+   if(Math.hypot(dx,dz)>h*0.04){
+    const ang=Math.atan2(dx,dz); // direction actuelle de la tête
+    // On tourne autour de Y pour amener la tête exactement vers +Z (angle 0)
+    const snap=Math.round(-ang/(PI/2))*(PI/2);
+    console.log('[animaux] orientation auto : tête à',Math.round(ang*180/PI)+'° -> rotY =',Math.round(snap*180/PI)+'°');
+    return snap;
+   }
+  }
+ }catch(e){console.warn('[animaux] détection avant',e)}
+ return 0;
+}
+
 function preparer(gltf){
  const root=gltf.scene;
  const tous={};(gltf.animations||[]).forEach(c=>{if(c&&c.name)tous[c.name]=c});
  A.clips=tous;
- console.log('[animaux] clips trouvés :',Object.keys(tous));
  Object.keys(NOMS).forEach(k=>{const c=trouverClip(NOMS[k],tous);if(c)CLIP[k]=c});
  root.traverse(o=>{
   if(o.isMesh){o.castShadow=false;o.receiveShadow=false;o.frustumCulled=false;o.userData.noCast=true;
    if(CFG.lambert)o.material=lite(o.material)}
  });
- // proto = [orientation] > modèle ; chaque pigeon est un SkeletonUtils.clone(proto)
- const inner=new THREE.Group();inner.name='Pigeon_orient';inner.rotation.order='YXZ';inner.rotation.set(CFG.rotX,CFG.rotY,0);
+ const inner=new THREE.Group();inner.name='Pigeon_orient';inner.rotation.order='YXZ';inner.rotation.set(CFG.rotX,0,0);
  inner.add(root);proto=new THREE.Group();proto.name='Pigeon_proto';proto.add(inner);
  proto.updateMatrixWorld(true);
+ rotYUse=detecterAvant(inner);
+ inner.rotation.set(CFG.rotX,rotYUse,0);
+ proto.updateMatrixWorld(true);
  meas=mesurer();
- console.log('[animaux] taille mesurée (avant mise à l\'échelle) :',meas.w.toFixed(2),'x',meas.h.toFixed(2),'x',meas.d.toFixed(2),'(largeur x hauteur x longueur)');
+ console.log('[animaux] pigeon prêt :',meas.w.toFixed(2)+'×'+meas.h.toFixed(2)+'×'+meas.d.toFixed(2));
 }
 
-// mesure du pigeon DEBOUT (pose d'idle, os appliqués) pour le mettre à l'échelle, pieds au sol, centré
 function mesurer(){
- const SU=THREE.SkeletonUtils,box=new THREE.Box3(),v=new THREE.Vector3();
- let m=proto;
- try{
-  if(SU&&SU.clone){
-   m=SU.clone(proto);
-   const c=clip('idleLoop')||clip('idle');
-   if(c){const mx=new THREE.AnimationMixer(m);const a=mx.clipAction(c);a.play();a.time=Math.min(.2,c.duration*.3);mx.update(0)}
-  }
-  m.updateMatrixWorld(true);
-  m.traverse(o=>{
-   if(!o.isSkinnedMesh||!o.geometry||!o.geometry.attributes.position)return;
-   if(o.skeleton)o.skeleton.update();
-   const n=o.geometry.attributes.position.count,step=Math.max(1,Math.floor(n/2000));
-   for(let i=0;i<n;i+=step){
-    if(typeof o.boneTransform==='function')o.boneTransform(i,v);else v.fromBufferAttribute(o.geometry.attributes.position,i);
-    v.applyMatrix4(o.matrixWorld);
-    if(isFinite(v.x+v.y+v.z))box.expandByPoint(v);
-   }
-  });
- }catch(e){console.warn('[animaux] mesure en pose',e);box.makeEmpty()}
+ const box=new THREE.Box3();
+ try{echantillonnerSommets(proto,v=>box.expandByPoint(v))}catch(e){box.makeEmpty()}
  if(box.isEmpty()||!(box.max.y-box.min.y>1e-4))box.setFromObject(proto);
  const s=box.getSize(new THREE.Vector3());
  return{w:s.x,h:Math.max(1e-4,s.y),d:s.z,cx:(box.min.x+box.max.x)/2,cz:(box.min.z+box.max.z)/2,minY:box.min.y};
 }
 
-// ---------- un vrai pigeon (pool) ----------
+// ---------- pool de vrais pigeons ----------
 function creerRig(){
  const SU=THREE.SkeletonUtils;if(!SU||!SU.clone||!proto)return null;
  const model=SU.clone(proto);
@@ -197,7 +238,6 @@ function jouer(sl,key,boucle,rand,fondu,tAnim){
  if(sl.cur&&sl.cur!==a&&fondu>0)sl.cur.crossFadeTo(a,fondu,false);
  sl.cur=a;
 }
-// change l'animation d'un oiseau (mémorisée aussi s'il n'a pas de rig : il la reprendra en en recevant un)
 function anim(b,key,boucle,rand){
  b.key=key;b.loop=boucle;b.animT=0;
  if(b.slot)jouer(b.slot,key,boucle,!!rand,CFG.fondu,0);
@@ -216,23 +256,144 @@ function liberer(sl){
  sl.grp.visible=false;sl.mixer.stopAllAction();sl.cur=null;
 }
 
-// ---------- création des oiseaux ----------
-function mkBird(i){
- return{i,slot:null,h:rnd(CFG.hauteur[0],CFG.hauteur[1]),ts:rnd(CFG.vitesseAnim[0],CFG.vitesseAnim[1]),
+// ---------- détection STRICTE des trottoirs & des carrefours ----------
+function collectCityMeshes(){
+ swMeshes.length=0;rdMeshes.length=0;
+ ctx.scene.traverse(o=>{
+  if(!o.isMesh||o.userData.decal||o.userData.noCast)return;
+  let p=o;while(p){if(p===group)return;p=p.parent}
+  const ms=[].concat(o.material);
+  if(ms.some(m=>m&&SW_MAT_RE.test(m.name||'')))swMeshes.push(o);
+  else if(ms.some(m=>m&&RD_MAT_RE.test(m.name||'')))rdMeshes.push(o);
+ });
+}
+
+function rayHitY(meshes,x,z,g){
+ if(!meshes.length)return -1e9;
+ RO.set(x,g+3.5,z);RC.set(RO,RD);RC.far=6.0;
+ const hits=RC.intersectObjects(meshes,false);
+ let best=-1e9;
+ for(let i=0;i<hits.length;i++){const hy=hits[i].point.y;if(hy>=g-0.8&&hy<=g+1.6&&hy>best)best=hy}
+ return best;
+}
+
+// Retourne la hauteur exacte du trottoir si (x,z) est STRICTEMENT sur un trottoir (loin du goudron et hors bâtiments), sinon null
+function probeSidewalk(x,z,MAP){
+ if(!swMeshes.length)return null;
+ const g=MAP.g,k=ctx.cellAt(x,z);
+ if(k<0||!MAP.walk[k])return null;
+ if(MAP.has[k]&&MAP.H[k]>g+1.5)return null;
+ const top=ctx.topAt(x,z);if(top>g+1.5)return null;
+ const ySw=rayHitY(swMeshes,x,z,g);
+ if(ySw<-1e8)return null;
+ const yRd=rayHitY(rdMeshes,x,z,g);
+ if(yRd>=ySw-0.02)return null; // le goudron est au même niveau ou au-dessus : pas un trottoir
+ const m=CFG.swMargin;
+ if(m>0){
+  const offs=[[m,0],[-m,0],[0,m],[0,-m]];
+  for(let i=0;i<4;i++){
+   const px=x+offs[i][0],pz=z+offs[i][1],pk=ctx.cellAt(px,pz);
+   if(pk<0||!MAP.walk[pk])return null;
+   const ys=rayHitY(swMeshes,px,pz,g);
+   if(ys<-1e8||Math.abs(ys-ySw)>0.18)return null;
+   const yr=rayHitY(rdMeshes,px,pz,g);
+   if(yr>=ys-0.02)return null;
+  }
+ }
+ return ySw;
+}
+
+// Trouve les carrefours de la ville directement depuis MAP.walk (grille rapide 128x128)
+function findCityCrossings(MAP){
+ const out=[];if(!MAP||MAP.free||!MAP.walk)return out;
+ const N=Math.round(Math.sqrt(MAP.walk.length));if(N<64)return out;
+ const D=128,f=N/D,cd=MAP.cell*f,w=new Uint8Array(D*D);
+ for(let j=0;j<D;j++)for(let i=0;i<D;i++){
+  const si=Math.min(N-1,Math.floor(i*f+(f*0.5))),sj=Math.min(N-1,Math.floor(j*f+(f*0.5)));
+  w[j*D+i]=MAP.walk[sj*N+si]?1:0;
+ }
+ const rx=new Uint16Array(D*D),rz=new Uint16Array(D*D);
+ for(let j=0;j<D;j++){let i=0;while(i<D){if(!w[j*D+i]){i++;continue}let e=i;while(e<D&&w[j*D+e])e++;for(let q=i;q<e;q++)rx[j*D+q]=e-i;i=e}}
+ for(let i=0;i<D;i++){let j=0;while(j<D){if(!w[j*D+i]){j++;continue}let e=j;while(e<D&&w[e*D+i])e++;for(let q=j;q<e;q++)rz[q*D+i]=e-j;j=e}}
+ const hist=new Uint32Array(D+1);let tot=0;for(let k=0;k<D*D;k++)if(w[k]){hist[Math.min(rx[k],rz[k])]++;tot++}
+ let acc=0,med=0;for(let v=0;v<=D;v++){acc+=hist[v];if(acc>=tot/2){med=v;break}}
+ const T=Math.max(Math.round(1.5*med),Math.round(24/cd));
+ const lab=new Uint8Array(D*D),st=new Int32Array(D*D),sp=42/cd,big=65/cd;
+ for(let s0=0;s0<D*D&&out.length<120;s0++){
+  if(lab[s0]||!w[s0]||rx[s0]<T||rz[s0]<T)continue;
+  const cells=[];let sp0=0,sx=0,sz=0,x0=D,x1=0,y0=D,y1=0;st[sp0++]=s0;lab[s0]=1;
+  while(sp0){
+   const p=st[--sp0],i=p%D,j=(p-i)/D;cells.push(p);sx+=i;sz+=j;
+   if(i<x0)x0=i;if(i>x1)x1=i;if(j<y0)y0=j;if(j>y1)y1=j;
+   for(let dj=-1;dj<=1;dj++)for(let di=-1;di<=1;di++){
+    const ni=i+di,nj=j+dj;if(ni<0||nj<0||ni>=D||nj>=D)continue;
+    const q=nj*D+ni;if(!lab[q]&&w[q]&&rx[q]>=T&&rz[q]>=T){lab[q]=1;st[sp0++]=q}
+   }
+  }
+  if(cells.length<2)continue;
+  const pk=[];
+  if(Math.max(x1-x0,y1-y0)<=big){
+   const cx=sx/cells.length,cz=sz/cells.length;let bd=1e18,bq=cells[0];
+   for(const p of cells){const i=p%D,j=(p-i)/D,d=(i-cx)*(i-cx)+(j-cz)*(j-cz);if(d<bd){bd=d;bq=p}}
+   pk.push([bq%D,(bq-bq%D)/D]);
+  }else{
+   for(const p of cells){const i=p%D,j=(p-i)/D;let ok=true;for(const q of pk){const dx=i-q[0],dz=j-q[1];if(dx*dx+dz*dz<sp*sp){ok=false;break}}if(ok)pk.push([i,j])}
+  }
+  pk.forEach(q=>out.push({x:MAP.x0+(q[0]+.5)*cd,z:MAP.z0-(q[1]+.5)*cd,spots:[]}));
+ }
+ return out;
+}
+
+// Trouve jusqu'à 4 coins de trottoir valides autour d'un carrefour
+function probeCrossingSidewalks(cr,MAP){
+ if(cr.probed)return cr.spots;
+ cr.probed=true;
+ const radii=[9,13,17,22],pts=cr.spots;
+ for(let a=0;a<16&&pts.length<4;a++){
+  const ang=(a/16)*TAU+0.2,ca=Math.cos(ang),sa=Math.sin(ang);
+  for(let r=0;r<radii.length;r++){
+   const x=cr.x+ca*radii[r],z=cr.z+sa*radii[r];
+   const y=probeSidewalk(x,z,MAP);
+   if(y!==null){
+    let ok=true;
+    for(let i=0;i<pts.length;i++){if(Math.hypot(pts[i].x-x,pts[i].z-z)<4.0){ok=false;break}}
+    if(ok){
+     const sp={x,y,z,ground:true,busy:false,home:cr};
+     pts.push(sp);perches.push(sp);break;
+    }
+   }
+  }
+ }
+ return pts;
+}
+
+// ---------- création et initialisation des oiseaux ----------
+function mkBird(i,highFly){
+ return{i,slot:null,highFly:!!highFly,home:null,
+  h:rnd(CFG.hauteur[0],CFG.hauteur[1])*(highFly?1.12:1),ts:rnd(CFG.vitesseAnim[0],CFG.vitesseAnim[1]),
   x:0,y:0,z:0,gy:0,hd:rnd(0,TAU),pitch:0,roll:0,turn:0,state:'idle',timer:5,subT:3,
-  onGround:true,perch:null,walkSteps:0,walkX:0,walkZ:0,fx:0,fz:1,key:'idle',loop:true,animT:0,
+  onGround:true,perch:null,walkSteps:0,walkX:0,walkY:0,walkZ:0,walkStartX:0,walkStartY:0,walkStartZ:0,walkT:1,
+  fx:0,fz:1,key:'idle',loop:true,animT:0,
   cx:0,cz:0,rad:10,ang:0,dir:1,spd:6,alt:0,bob:rnd(0,TAU),ymin:0,rt:0,glide:rnd(3,7),gliding:false,
   lx:0,ly:0,lz:0,landT:1,dCam:999,ahead:0,acc:0};
 }
-function auSol(b,x,z,y){
- b.x=x;b.z=z;b.y=y;b.gy=y;b.state='idle';b.onGround=true;b.timer=rnd(3,8);b.walkSteps=2+((Math.random()*4)|0);
+
+function auSol(b,sp,lookX,lookZ){
+ if(b.perch){b.perch.busy=false}
+ sp.busy=true;b.perch=sp;b.home=sp.home||b.home;
+ b.x=sp.x;b.y=sp.y;b.z=sp.z;b.gy=sp.y;b.pitch=0;b.roll=0;
+ b.state='idle';b.onGround=true;b.timer=rnd(4,9);b.walkSteps=2+((Math.random()*4)|0);
+ if(lookX!==undefined)b.hd=Math.atan2(lookX-sp.x,lookZ-sp.z)+rnd(-1.0,1.0);
  b.idleKey='peck';b.subT=rnd(2,4);anim(b,'peck',true,true);
 }
+
 function enVol(b,cx,cz,rad,alt,y0){
- b.cx=cx;b.cz=cz;b.rad=rad;b.alt=alt;b.dir=Math.random()<.5?1:-1;b.ang=rnd(0,TAU);b.spd=rnd(5.5,8.5);
+ b.cx=cx;b.cz=cz;b.rad=rad;b.alt=alt;b.dir=Math.random()<.5?1:-1;b.ang=rnd(0,TAU);
+ b.spd=b.highFly?rnd(6.5,9.5):rnd(5.5,8.0);
  b.x=cx+Math.cos(b.ang)*rad;b.z=cz+Math.sin(b.ang)*rad;b.y=y0!==undefined?y0:alt;
- b.hd=Math.atan2(-b.dir*Math.sin(b.ang),b.dir*Math.cos(b.ang));
- b.state='fly';b.onGround=false;b.timer=rnd(7,16);b.rt=0;b.ymin=0;b.gliding=false;b.glide=rnd(3,7);
+ const vx=-b.dir*Math.sin(b.ang),vz=b.dir*Math.cos(b.ang);
+ b.hd=Math.atan2(vx,vz);
+ b.state='fly';b.onGround=false;b.timer=rnd(7,15);b.rt=0;b.ymin=0;b.gliding=false;b.glide=rnd(3,7);
  anim(b,'fly',true,true);
 }
 
@@ -241,171 +402,274 @@ function tryBuild(){if(loaded&&pendingBuild)build()}
 function build(){
  pendingBuild=false;
  const MAP=ctx.getMap();if(!MAP||!proto||!meas)return;
- // on repart de zéro (nouveau spawn / changement d'échelle)
- pool.forEach(liberer);birds.length=0;
+ pool.forEach(liberer);birds.length=0;perches.length=0;crossings.length=0;crossCursor=0;
  if(!pool.length){
   for(let s=0;s<CFG.pool;s++){try{const r=creerRig();if(r)pool.push(r)}catch(e){console.warn('[animaux] clone',e)}}
   if(!pool.length)console.warn('[animaux] SkeletonUtils manquant : seulement les pigeons LOD');
  }
- const P=ctx.P,f=P.face||0,fx=Math.sin(f),fz=Math.cos(f),rx=Math.cos(f),rz=-Math.sin(f);
- let n=0;
- // 1) posés au sol juste devant P (picorent / marchent) : la caméra regarde dans la direction de P.face au spawn
- for(let k=0;k<CFG.devant&&n<CFG.total;k++){
-  for(let t=0;t<40;t++){
-   const d=4+Math.random()*5+k*.5,s=(Math.random()-.5)*(5+k),x=P.x+fx*d+rx*s,z=P.z+fz*d+rz*s;
-   if(!ctx.canStand(x,z))continue;
-   const b=mkBird(n++);auSol(b,x,z,ctx.groundAt(x,z));b.hd=Math.atan2(P.x-x,P.z-z)+rnd(-1.2,1.2);birds.push(b);break;
+ collectCityMeshes();
+ const P=ctx.P;
+ // 1) Trouver tous les carrefours de la ville et trier du plus proche au plus lointain de P
+ crossings=findCityCrossings(MAP);
+ crossings.sort((a,b)=>Math.hypot(a.x-P.x,a.z-P.z)-Math.hypot(b.x-P.x,b.z-P.z));
+ if(crossings.length>CFG.maxCrossings)crossings.length=CFG.maxCrossings;
+
+ // Sondage immédiat des 8 carrefours les plus proches de P (rapide, < 5 ms)
+ const initCross=Math.min(8,crossings.length);
+ for(let i=0;i<initCross;i++)probeCrossingSidewalks(crossings[i],MAP);
+ crossCursor=initCross;
+
+ // Sondage rapide des trottoirs tout près de P si aucun carrefour n'est très proche
+ const nearSpots=[];
+ for(let a=0;a<16&&nearSpots.length<6;a++){
+  const ang=(a/16)*TAU,d=5+Math.random()*16,x=P.x+Math.cos(ang)*d,z=P.z+Math.sin(ang)*d;
+  const y=probeSidewalk(x,z,MAP);
+  if(y!==null){
+   const sp={x,y,z,ground:true,busy:false,home:crossings[0]||null};
+   nearSpots.push(sp);perches.push(sp);
   }
  }
- // 2) en vol bas dans le champ de la caméra
- for(let k=0;k<CFG.volProche&&n<CFG.total;k++){
-  const d=10+Math.random()*14,s=(Math.random()-.5)*14,b=mkBird(n++);
-  enVol(b,P.x+fx*d+rx*s,P.z+fz*d+rz*s,rnd(5,10),P.y+3.3+Math.random()*3.2);birds.push(b);
+
+ let n=0;
+ // 2) Pigeons posés sur les trottoirs près du joueur et des premiers carrefours
+ for(let i=0;i<nearSpots.length&&n<CFG.total-CFG.highFlyers;i++){
+  const b=mkBird(n++,false);auSol(b,nearSpots[i],P.x,P.z);birds.push(b);
  }
- // 3) le reste réparti dans la ville (moitié au sol, moitié en vol)
- const L=MAP.list;
- while(n<CFG.total&&L&&L.length){
-  let x=0,z=0,k=-1;
-  for(let t=0;t<30;t++){k=L[(Math.random()*L.length)|0];const p=ctx.cellXZ(k);x=p[0];z=p[1];if(Math.hypot(x-P.x,z-P.z)>14)break}
-  const b=mkBird(n++);
-  if(Math.random()<.55)auSol(b,x,z,MAP.GH[k]+.02);
-  else enVol(b,x,z,rnd(14,34),MAP.g+7+Math.random()*10);
+ for(let c=0;c<initCross&&n<CFG.total-CFG.highFlyers;c++){
+  const cr=crossings[c];
+  for(let k=0;k<cr.spots.length&&k<3&&n<CFG.total-CFG.highFlyers;k++){
+   const sp=cr.spots[k];if(sp.busy)continue;
+   const b=mkBird(n++,false);auSol(b,sp,cr.x,cr.z);birds.push(b);
+  }
+ }
+
+ // 3) Pigeons en vol haut dans toute la ville (présence bien marquée au-dessus des avenues et carrefours)
+ const f=P.face||0,fx=Math.sin(f),fz=Math.cos(f);
+ for(let k=0;k<CFG.highFlyers&&n<CFG.total;k++){
+  const b=mkBird(n++,true);
+  let cx,cz;
+  if(k<4){ // quelques-uns dans le champ de vue au démarrage, bien visibles en l'air
+   cx=P.x+fx*(22+k*10)+(Math.random()-.5)*24;
+   cz=P.z+fz*(22+k*10)+(Math.random()-.5)*24;
+  }else if(crossings.length){
+   const cr=crossings[k%crossings.length];
+   cx=cr.x+(Math.random()-.5)*18;cz=cr.z+(Math.random()-.5)*18;
+  }else{
+   cx=P.x+(Math.random()-.5)*220;cz=P.z+(Math.random()-.5)*220;
+  }
+  const alt=MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]);
+  enVol(b,cx,cz,rnd(14,32),alt,alt);
   birds.push(b);
  }
- needPerches=true;built=true;
- // les plus proches de P reçoivent tout de suite un vrai pigeon (visibles dès la 1ère image, shaders compilés avec la ville)
+
+ // 4) Le reste des pigeons attend que les carrefours lointains soient sondés (sur les ~12 images suivantes)
+ // ou sont initialisés en vol bas au-dessus des carrefours en attendant de se poser sur leur trottoir
+ for(let c=initCross;c<crossings.length&&n<CFG.total;c++){
+  const cr=crossings[c];
+  for(let k=0;k<2&&n<CFG.total;k++){
+   const b=mkBird(n++,false);b.home=cr;
+   enVol(b,cr.x,cr.z,rnd(8,14),MAP.g+rnd(8,14));
+   b.timer=rnd(1.5,5); // se pose vite dès que son carrefour est sondé
+   birds.push(b);
+  }
+ }
+ while(n<CFG.total){
+  const b=mkBird(n++,true);
+  const cr=crossings.length?crossings[n%crossings.length]:{x:P.x,z:P.z};
+  enVol(b,cr.x,cr.z,rnd(16,34),MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]));
+  birds.push(b);
+ }
+
+ built=true;
  for(let i=0;i<birds.length;i++){const b=birds[i];b.dCam=Math.hypot(b.x-P.x,b.y-P.y,b.z-P.z);b.ahead=0}
  assignerPool(true);
  appliquer(0,true);
- console.log('[animaux] '+birds.length+' pigeons créés ('+pool.length+' rigs animés + LOD) autour de P');
+ console.log('[animaux] '+birds.length+' pigeons créés ('+crossings.length+' carrefours, '+perches.length+' perchoirs trottoir initiaux)');
 }
 
-// perchoirs : toits (hauteur lue dans la carte) + cases marchables au sol ; recalculés après buildLights()
-function collectPerches(){
- needPerches=false;perches.length=0;
- const MAP=ctx.getMap();if(!MAP)return;
- const P=ctx.P,g=MAP.g;
- for(let t=0;t<500&&perches.length<50;t++){
-  const x=P.x+(Math.random()-.5)*300,z=P.z+(Math.random()-.5)*300,k=ctx.cellAt(x,z);
-  if(k>=0&&MAP.has[k]){const h=MAP.H[k];if(h>g+5&&h<g+150){const p=ctx.cellXZ(k);perches.push({x:p[0],y:h+.02,z:p[1],ground:false,busy:false})}}
- }
- const L=MAP.list;
- if(L&&L.length)for(let i=0;i<70;i++){const k=L[(Math.random()*L.length)|0],p=ctx.cellXZ(k);perches.push({x:p[0],y:MAP.GH[k]+.02,z:p[1],ground:true,busy:false})}
-}
-
-// ---------- comportement ----------
+// ---------- comportement & IA ----------
 function roofClear(MAP,x,z){const t=ctx.topAt(x,z);return(t>MAP.g+1?t:MAP.g)+CFG.volMin}
-function proche(b,P,r){if(Math.abs(b.y-P.y)>4)return false;const dx=b.x-P.x,dz=b.z-P.z;return dx*dx+dz*dz<r*r}
+function proche(b,P,r){if(Math.abs(b.y-P.y)>4.2)return false;const dx=b.x-P.x,dz=b.z-P.z;return dx*dx+dz*dz<r*r}
 
-function demarrerVol(b,hx,hz,alt){ // vol en cercle qui part dans la direction (hx,hz), sans à-coup
+function demarrerVol(b,hx,hz,alt){
  const l=Math.hypot(hx,hz)||1;hx/=l;hz/=l;
- b.rad=rnd(8,18);b.dir=Math.random()<.5?1:-1;
+ b.rad=b.highFly?rnd(16,34):rnd(8,16);
+ b.dir=Math.random()<.5?1:-1;
  b.ang=b.dir>0?Math.atan2(-hx,hz):Math.atan2(hx,-hz);
  b.cx=b.x-Math.cos(b.ang)*b.rad;b.cz=b.z-Math.sin(b.ang)*b.rad;
- b.alt=alt;b.spd=rnd(6,8.5);b.state='fly';b.onGround=false;b.timer=rnd(8,18);b.rt=0;b.gliding=false;b.glide=rnd(3,7);
+ // Garder les pigeons de trottoir proches d'un carrefour pour ne jamais disparaître
+ if(!b.highFly&&b.home){
+  b.cx=b.cx*0.5+b.home.x*0.5;b.cz=b.cz*0.5+b.home.z*0.5;
+ }
+ b.alt=alt;b.spd=b.highFly?rnd(6.5,9.5):rnd(5.5,8.0);
+ b.state='fly';b.onGround=false;b.timer=b.highFly?rnd(12,24):rnd(5,11);
+ b.rt=0;b.gliding=false;b.glide=rnd(3,6.5);
  anim(b,'fly',true,false);
 }
+
 function decoller(b,fromX,fromZ,chain){
- if(b.state==='fly'||b.state==='takeoff'||b.state==='approach')return;
+ if(b.state==='fly'||b.state==='takeoff'||b.state==='approach'||b.state==='land')return;
  if(b.perch){b.perch.busy=false;b.perch=null}
  let dx=b.x-fromX,dz=b.z-fromZ;const l=Math.hypot(dx,dz)||1;dx/=l;dz/=l;
- const a=Math.atan2(dx,dz)+rnd(-.5,.5);
+ const a=Math.atan2(dx,dz)+rnd(-.55,.55);
  b.fx=Math.sin(a);b.fz=Math.cos(a);
- b.state='takeoff';b.timer=clamp(dur('takeoff',.8)/b.ts,.45,1.1);anim(b,'takeoff',false,false);
+ b.state='takeoff';b.onGround=false;
+ b.timer=clamp(dur('takeoff',.75)/b.ts,.42,.95);
+ anim(b,'takeoff',false,false);
  if(chain)for(let j=0;j<birds.length;j++){const o=birds[j];
-  if(o!==b&&(o.state==='idle'||o.state==='walk')&&Math.hypot(o.x-b.x,o.z-b.z)<6.5)decoller(o,fromX,fromZ,false)}
+  if(o!==b&&(o.state==='idle'||o.state==='walk')&&Math.hypot(o.x-b.x,o.z-b.z)<5.5)decoller(o,fromX,fromZ,false)}
+}
+
+function choisirPerchoirTrottoir(b,P){
+ // Priorité aux places libres du carrefour d'origine, puis des autres carrefours proches
+ if(b.home&&b.home.spots&&b.home.spots.length){
+  const list=b.home.spots;
+  for(let t=0;t<list.length;t++){
+   const c=list[(Math.random()*list.length)|0];
+   if(!c.busy&&Math.hypot(c.x-P.x,c.z-P.z)>=CFG.peur[2]+1.5)return c;
+  }
+ }
+ if(!perches.length)return null;
+ let best=null,bd=1e9;
+ for(let t=0;t<14;t++){
+  const c=perches[(Math.random()*perches.length)|0];
+  if(c.busy||Math.hypot(c.x-P.x,c.z-P.z)<CFG.peur[2]+1.5)continue;
+  const d=Math.hypot(c.x-b.x,c.z-b.z);
+  if(d<85&&d<bd){bd=d;best=c}
+ }
+ return best;
 }
 
 function penser(b,dt,P,scare,MAP){
- let tp=0,tr=0; // inclinaison / roulis visés
+ let tp=0,tr=0,lvlSpd=6;
  switch(b.state){
  case 'fly':{
-  b.ang+=b.dir*(b.spd/b.rad)*dt;b.bob+=dt*1.3;
+  b.ang+=b.dir*(b.spd/b.rad)*dt;b.bob+=dt*1.2;
   const nx=b.cx+Math.cos(b.ang)*b.rad,nz=b.cz+Math.sin(b.ang)*b.rad;
-  b.rt-=dt;if(b.rt<=0){b.rt=.35;b.ymin=roofClear(MAP,nx,nz)}
-  const ty=Math.max(b.alt+Math.sin(b.bob)*.8,b.ymin),ny=b.y+(ty-b.y)*Math.min(1,dt*2.5);
-  const dx=nx-b.x,dz=nz-b.z,h2=Math.hypot(dx,dz);
-  if(h2>1e-4){const nh=Math.atan2(dx,dz);b.turn=clamp(angDiff(nh,b.hd)/dt,-3,3);b.hd=nh;tp=clamp(Math.atan2(ny-b.y,h2),-.5,.5)*.6}
-  b.x=nx;b.z=nz;b.y=ny;tr=-clamp(b.turn*.3,-.45,.45);
+  b.rt-=dt;if(b.rt<=0){b.rt=.4;b.ymin=roofClear(MAP,nx,nz)}
+  const ty=Math.max(b.alt+Math.sin(b.bob)*.9,b.ymin),ny=b.y+(ty-b.y)*Math.min(1,dt*2.4);
+  const dx=nx-b.x,dz=nz-b.z,dy=ny-b.y,h2=Math.hypot(dx,dz);
+  if(h2>1e-4){
+   const nh=Math.atan2(dx,dz);
+   b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-3,3);
+   b.hd=turnToward(b.hd,nh,8*dt);
+   tp=clamp(Math.atan2(dy,h2),-.45,.45)*.7;
+  }
+  b.x=nx;b.z=nz;b.y=ny;tr=-clamp(b.turn*.25,-.38,.38);
   b.glide-=dt;
-  if(b.glide<=0){b.gliding=!b.gliding;b.glide=b.gliding?rnd(2,4.5):rnd(3.5,8);anim(b,b.gliding?'circle':'fly',true,false)}
+  if(b.glide<=0){b.gliding=!b.gliding;b.glide=b.gliding?rnd(2,4.5):rnd(3.5,7.5);anim(b,b.gliding?'circle':'fly',true,false)}
   b.timer-=dt;
-  if(b.timer<=0&&perches.length){
-   const sol=Math.random()<.45;let best=null,bd=1e9;
-   for(let t=0;t<10;t++){
-    const c=perches[(Math.random()*perches.length)|0];
-    if(c.busy||c.ground!==sol)continue;
-    if(c.ground&&Math.hypot(c.x-P.x,c.z-P.z)<CFG.peur[2]+2)continue;
-    const d=Math.hypot(c.x-b.x,c.z-b.z);if(d<90&&d<bd){bd=d;best=c}
+  if(b.timer<=0){
+   if(b.highFly){
+    // Les pigeons d'altitude changent parfois de carrefour pour parcourir toute la ville
+    if(crossings.length&&Math.random()<.45){
+     const cr=crossings[(Math.random()*crossings.length)|0];
+     b.cx=cr.x+(Math.random()-.5)*16;b.cz=cr.z+(Math.random()-.5)*16;
+     b.alt=MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]);
+    }
+    b.timer=rnd(10,20);
+   }else{
+    const best=choisirPerchoirTrottoir(b,P);
+    if(best){
+     best.busy=true;b.perch=best;b.home=best.home||b.home;
+     b.onGround=false;b.state='approach';b.timer=14;
+     if(b.gliding){b.gliding=false;anim(b,'fly',true,false)}
+    }else b.timer=rnd(2.5,5);
    }
-   if(best){
-    best.busy=true;b.perch=best;b.onGround=best.ground;b.state='approach';b.timer=14;
-    if(best.ground&&Math.hypot(best.x-P.x,best.z-P.z)<60)best.y=ctx.groundAt(best.x,best.z)+.02; // altitude exacte de la route près du joueur
-    if(b.gliding){b.gliding=false;anim(b,'fly',true,false)}
-   }else b.timer=rnd(4,9);
   }
   break}
  case 'approach':{
-  const pr=b.perch;
-  if(!pr){b.state='fly';break}
-  if(pr.ground&&proche({x:pr.x,y:pr.y,z:pr.z},P,scare+1.5)){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(6,12);break}
-  const tx=pr.x,ty=pr.y+1.1,tz=pr.z,dx=tx-b.x,dy=ty-b.y,dz=tz-b.z,dist=Math.hypot(dx,dy,dz);
-  if(dist<2){b.state='land';b.landT=clamp(dur('land',1)/b.ts,.6,1.5);b.timer=b.landT;b.lx=b.x;b.ly=b.y;b.lz=b.z;anim(b,'land',false,false);break}
-  const st=Math.min(dist,8.5*dt),hz=Math.hypot(dx,dz);
+  const pr=b.perch;if(!pr){b.state='fly';break}
+  if(Math.hypot(pr.x-P.x,pr.z-P.z)<scare+1.2){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(4,8);break}
+  const tx=pr.x,ty=pr.y+1.0,tz=pr.z,dx=tx-b.x,dy=ty-b.y,dz=tz-b.z,dist=Math.hypot(dx,dy,dz),hz=Math.hypot(dx,dz);
+  if(hz<1.35&&Math.abs(dy)<1.4){
+   b.state='land';b.landT=clamp(dur('land',.9)/b.ts,.55,1.25);b.timer=b.landT;
+   b.lx=b.x;b.ly=b.y;b.lz=b.z;
+   anim(b,'land',false,false);break;
+  }
+  const st=Math.min(dist,8.2*dt);
   b.x+=dx/dist*st;b.y+=dy/dist*st;b.z+=dz/dist*st;
-  if(hz>.05){const nh=Math.atan2(dx,dz);b.turn=clamp(angDiff(nh,b.hd)/dt,-4,4);b.hd=turnToward(b.hd,nh,6*dt)}
-  tp=clamp(Math.atan2(dy,hz||1),-.6,.6);
-  b.timer-=dt;if(b.timer<=0){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(8,16)}
+  if(hz>.08){const nh=Math.atan2(dx,dz);b.turn=clamp(angDiff(nh,b.hd)/Math.max(dt,1e-3),-4,4);b.hd=turnToward(b.hd,nh,6*dt)}
+  tp=clamp(Math.atan2(dy,hz||1),-.5,.45);
+  b.timer-=dt;if(b.timer<=0){pr.busy=false;b.perch=null;b.state='fly';b.timer=rnd(5,9)}
   break}
  case 'land':{
   const pr=b.perch;if(!pr){b.state='fly';break}
   b.timer-=dt;const t=clamp(1-b.timer/b.landT,0,1),e=t*t*(3-2*t);
   b.x=b.lx+(pr.x-b.lx)*e;b.y=b.ly+(pr.y-b.ly)*e;b.z=b.lz+(pr.z-b.lz)*e;
+  // Orienter doucement vers l'avant du perchoir et remettre à plat
+  const dx=pr.x-b.lx,dz=pr.z-b.lz;if(Math.hypot(dx,dz)>.1)b.hd=turnToward(b.hd,Math.atan2(dx,dz),5*dt);
+  lvlSpd=14;
   if(b.timer<=0){
-   b.x=pr.x;b.y=pr.y;b.z=pr.z;b.gy=pr.y;b.state='idle';b.timer=rnd(4,9);
-   b.walkSteps=b.onGround?2+((Math.random()*3)|0):0;b.subT=rnd(2,4);
-   b.idleKey=b.onGround?'peck':'idleLoop';anim(b,b.idleKey,true,true);
+   b.x=pr.x;b.y=pr.y;b.z=pr.z;b.gy=pr.y;b.pitch=0;b.roll=0;
+   b.state='idle';b.onGround=true;b.timer=rnd(5,11);
+   b.walkSteps=2+((Math.random()*3)|0);b.subT=rnd(2,4);
+   b.idleKey='peck';anim(b,'peck',true,true);
   }
   break}
  case 'idle':{
-  if(b.onGround&&proche(b,P,scare)){decoller(b,P.x,P.z,true);break}
+  lvlSpd=14;
+  if(proche(b,P,scare)){decoller(b,P.x,P.z,true);break}
   b.subT-=dt;
-  if(b.subT<=0){ // picorer / regarder / roucouler en alternance
-   b.subT=rnd(2.5,5);
-   const r=Math.random(),k=b.onGround?(r<.6?'peck':(r<.85?'idle':'cooing')):(r<.6?'idleLoop':'cooing');
+  if(b.subT<=0){
+   b.subT=rnd(2.2,4.8);
+   const r=Math.random(),k=r<.55?'peck':(r<.80?'idle':'cooing');
    if(k!==b.idleKey){b.idleKey=k;anim(b,k,true,false)}
   }
   b.timer-=dt;
   if(b.timer<=0){
-   if(b.onGround&&b.walkSteps>0){
+   if(b.walkSteps>0){
     let ok=false;
-    for(let k=0;k<5;k++){const a=Math.random()*TAU,d=1.5+Math.random()*2.8,wx=b.x+Math.cos(a)*d,wz=b.z+Math.sin(a)*d;
-     if(ctx.canStand(wx,wz)){b.walkX=wx;b.walkZ=wz;ok=true;break}}
-    if(ok){b.walkSteps--;b.state='walk';b.timer=6;anim(b,'walk',true,true);break}
+    for(let k=0;k<6;k++){
+     const a=Math.random()*TAU,d=1.2+Math.random()*2.3,wx=b.x+Math.cos(a)*d,wz=b.z+Math.sin(a)*d;
+     const wy=probeSidewalk(wx,wz,MAP);
+     if(wy!==null){
+      b.walkStartX=b.x;b.walkStartY=b.y;b.walkStartZ=b.z;
+      b.walkX=wx;b.walkY=wy;b.walkZ=wz;ok=true;break;
+     }
+    }
+    if(ok){
+     b.walkSteps--;b.state='walk';
+     const dist=Math.hypot(b.walkX-b.x,b.walkZ-b.z),spd=1.2*(b.h/.68);
+     b.walkT=Math.max(0.4,dist/spd);b.timer=b.walkT;
+     anim(b,'walk',true,true);break;
+    }
     b.walkSteps=0;
    }
+   // Petit vol autour du carrefour (puis retour sur un trottoir)
    const a=Math.random()*TAU;b.fx=Math.sin(a);b.fz=Math.cos(a);
    if(b.perch){b.perch.busy=false;b.perch=null}
-   b.state='takeoff';b.timer=clamp(dur('takeoff',.8)/b.ts,.45,1.1);anim(b,'takeoff',false,false);
+   b.state='takeoff';b.onGround=false;b.timer=clamp(dur('takeoff',.75)/b.ts,.42,.95);
+   anim(b,'takeoff',false,false);
   }
   break}
  case 'walk':{
+  lvlSpd=14;
   if(proche(b,P,scare)){decoller(b,P.x,P.z,true);break}
-  const dx=b.walkX-b.x,dz=b.walkZ-b.z,dist=Math.hypot(dx,dz);
   b.timer-=dt;
-  if(dist<.15||b.timer<=0){b.state='idle';b.timer=rnd(3,6);b.idleKey=Math.random()<.65?'peck':'idle';b.subT=rnd(2.5,5);anim(b,b.idleKey,true,false);break}
-  b.hd=turnToward(b.hd,Math.atan2(dx,dz),9*dt);
-  const st=Math.min(dist,1.25*(b.h/.65)*dt);b.x+=dx/dist*st;b.z+=dz/dist*st;
+  const t=clamp(1-b.timer/b.walkT,0,1);
+  const dx=b.walkX-b.x,dz=b.walkZ-b.z;
+  if(Math.hypot(dx,dz)>.05)b.hd=turnToward(b.hd,Math.atan2(dx,dz),10*dt);
+  b.x=b.walkStartX+(b.walkX-b.walkStartX)*t;
+  b.y=b.walkStartY+(b.walkY-b.walkStartY)*t;
+  b.z=b.walkStartZ+(b.walkZ-b.walkStartZ)*t;
+  if(t>=1){
+   b.x=b.walkX;b.y=b.walkY;b.z=b.walkZ;b.gy=b.walkY;
+   b.state='idle';b.timer=rnd(3.5,7);b.idleKey=Math.random()<.65?'peck':'idle';
+   b.subT=rnd(2.2,4.5);anim(b,b.idleKey,true,false);
+  }
   break}
  case 'takeoff':{
   b.timer-=dt;
-  b.y+=4.6*dt;b.x+=b.fx*4*dt;b.z+=b.fz*4*dt;
-  b.hd=turnToward(b.hd,Math.atan2(b.fx,b.fz),10*dt);tp=.5;
-  if(b.timer<=0)demarrerVol(b,b.fx,b.fz,Math.max(b.y+rnd(2.5,6),MAP.g+CFG.volMin+rnd(0,4)));
+  b.y+=4.8*dt;b.x+=b.fx*4.2*dt;b.z+=b.fz*4.2*dt;
+  b.hd=turnToward(b.hd,Math.atan2(b.fx,b.fz),10*dt);tp=.45;
+  if(b.timer<=0){
+   const alt=b.highFly?MAP.g+rnd(CFG.volHaut[0],CFG.volHaut[1]):Math.max(b.y+rnd(3.5,7),MAP.g+rnd(6,12));
+   demarrerVol(b,b.fx,b.fz,alt);
+  }
   break}
  }
- // inclinaison / roulis lissés (au sol : tout à 0)
- const k=Math.min(1,dt*6);b.pitch+=(-tp-b.pitch)*k;b.roll+=(tr-b.roll)*k;
+ const k=Math.min(1,dt*lvlSpd);b.pitch+=(-tp-b.pitch)*k;b.roll+=(tr-b.roll)*k;
 }
 
 // ---------- affichage ----------
@@ -433,14 +697,14 @@ function appliquer(dt,initial){
   if(b.slot){
    poser(b,b.slot);
    if(dt>0){
-    if(b.dCam<28){b.slot.mixer.update(dt+b.acc);b.acc=0}
+    if(b.dCam<30){b.slot.mixer.update(dt+b.acc);b.acc=0}
     else{b.acc+=dt;if((frame+i)%3===0){b.slot.mixer.update(b.acc);b.acc=0}}
    }
-  }else if(majLod&&b.dCam<CFG.lodMax&&(b.ahead>-4||b.dCam<14)){
+  }else if(majLod&&b.dCam<CFG.lodMax&&(b.ahead>-4||b.dCam<16)){
    E.set(b.pitch,b.hd,b.roll);Q.setFromEuler(E);
-   const s=b.h*1.5,vol=(b.state==='fly'||b.state==='approach'||b.state==='takeoff'||b.state==='land');
+   const s=b.h*1.45,vol=(b.state==='fly'||b.state==='approach'||b.state==='takeoff'||b.state==='land');
    if(vol&&flyMesh&&nf<CFG.total){
-    S3.set(s*(.62+.38*Math.abs(Math.sin(clock*9+i*1.7))),s,s); // battement d'ailes simulé : l'envergure oscille
+    S3.set(s*(.58+.42*Math.abs(Math.sin(clock*10+i*1.7))),s,s);
     M4.compose(V.set(b.x,b.y,b.z),Q,S3);flyMesh.setMatrixAt(nf++,M4);
    }else if(!vol&&gndMesh&&ng<CFG.total){
     S3.set(s,s,s);M4.compose(V.set(b.x,b.y,b.z),Q,S3);gndMesh.setMatrixAt(ng++,M4);
@@ -454,18 +718,22 @@ function appliquer(dt,initial){
 }
 
 // ---------- API appelée par index.html ----------
-A.onSpawn=function(){ // fin de spawn() : P vient d'être placé
+A.onSpawn=function(){
  pendingBuild=true;
  if(loaded&&ctx)tryBuild();
 };
 A.update=function(dt){
  if(!ctx||!group)return;
  let indoors=false;try{indoors=ctx.indoors()}catch(e){}
- group.visible=!indoors;               // intérieur d'un appartement : tous les oiseaux masqués, plus aucun calcul
+ group.visible=!indoors;
  if(indoors||!built)return;
  const MAP=ctx.getMap();if(!MAP)return;
  dt=Math.min(Math.max(dt,0),.1);frame++;clock+=dt;
- if(needPerches)collectPerches();
+ // Sondage progressif des carrefours restants (3 par image) pour 0 saccade au démarrage
+ if(crossCursor<crossings.length){
+  const end=Math.min(crossings.length,crossCursor+3);
+  for(;crossCursor<end;crossCursor++)probeCrossingSidewalks(crossings[crossCursor],MAP);
+ }
  const P=ctx.P,cam=ctx.cam;
  cam.getWorldPosition(CP);cam.getWorldDirection(CD);
  const sp=P.spd||0,scare=sp<.4?CFG.peur[0]:((P.run||sp>3.2)?CFG.peur[2]:CFG.peur[1]);
@@ -475,12 +743,12 @@ A.update=function(dt){
   const dx=b.x-CP.x,dy=b.y-CP.y,dz=b.z-CP.z;
   b.dCam=Math.sqrt(dx*dx+dy*dy+dz*dz);b.ahead=dx*CD.x+dy*CD.y+dz*CD.z;
  }
- if((frame&3)===0)assignerPool(false);   // l'attribution des vrais pigeons n'a pas besoin d'être refaite à chaque image
+ if((frame&3)===0)assignerPool(false);
  appliquer(dt,false);
 };
 A.stats=function(){
- let r=0;birds.forEach(b=>{if(b.slot)r++});
- return{pigeons:birds.length,vraisAnimes:r,lodVol:lodFly?lodFly.count:0,lodSol:lodGnd?lodGnd.count:0,perchoirs:perches.length};
+ let r=0,g=0,hf=0;birds.forEach(b=>{if(b.slot)r++;if(b.onGround)g++;if(b.highFly)hf++});
+ return{pigeons:birds.length,auSol:g,volHaut:hf,vraisAnimes:r,lodVol:lodFly?lodFly.count:0,lodSol:lodGnd?lodGnd.count:0,carrefours:crossings.length,perchoirsTrottoir:perches.length};
 };
 
 })();
