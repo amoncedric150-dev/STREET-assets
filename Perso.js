@@ -30,7 +30,7 @@ const CFG={
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:.012,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:.015,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -46,7 +46,7 @@ const CFG={
  ambiance:.16,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.26,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
- pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
+ pinPieds:false,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
  habitsClair:0,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
  reliefHabits:1.5,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
@@ -746,7 +746,7 @@ PERSO.startLoad=function(){
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
-   PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;
+   PERSO.mixer=mixer;PERSO.model=root;PERSO.holder=holder;PERSO.clips=RCS;
    try{PERSO.sol=installerSol(root)}catch(e){warn('sol',e);PERSO.sol=null} // si le recalage échoue, le personnage s'affiche quand même
    P.m.add(holder); // la capsule d'origine reste cachée (elle ne sert qu'à l'ombre au sol)
    PERSO.cur=PERSO.actions.idle||Object.values(PERSO.actions)[0];
@@ -881,9 +881,10 @@ PERSO.update=function(P,dt){
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
   PERSO.base-=ecart*(1-Math.exp(-r*dt));
   PERSO.model.position.y=PERSO.base+bob;
-  // Plancher dur : empêche la semelle de descendre sous le sol sans faire osciller PERSO.base
+  // Plancher dur : empêche la semelle de descendre sous le sol (en course, marge un peu plus haute pour éviter tout enfoncement)
   P.m.updateMatrixWorld(true);
-  const _minY=S.bas(),_solY=P.m.position.y+CFG.contactSol;
+  const _marge=wantK==='run'?.024:CFG.contactSol;
+  const _minY=S.bas(),_solY=P.m.position.y+_marge;
   if(_minY<_solY){PERSO.model.position.y+=(_solY-_minY);P.m.updateMatrixWorld(true);}
   // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
   // 1) chaque pied dont la semelle approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol) · un pied enfoncé dans le sol est remonté
@@ -906,6 +907,44 @@ PERSO.update=function(P,dt){
       if(G.t>2){status('Marche : le pied le plus bas est à '+Math.round(G.s/G.n*1000)+' mm du sol en moyenne, pire moment '+Math.round(G.mx*1000)+' mm (0 = bien posé) · bassin −'+Math.round((PERSO._dr||0)*1000)+' mm',2500);PERSO._dg=null}}}}
    else{PERSO._dr=0;PERSO._dg=null}}}catch(e){warn('contact pieds',e)}
   if(CFG.diagPieds&&!PERSO._diag&&PW.idle>.99&&++PERSO._dn>45){PERSO._diag=1;try{const d=S.deux();status('Idle : écart de hauteur entre les deux pieds '+Math.round(Math.abs(d[0]-d[1])*1000)+' mm (gauche '+Math.round((d[0]-P.m.position.y)*1000)+' · droit '+Math.round((d[1]-P.m.position.y)*1000)+' mm au-dessus du goudron)',9000)}catch(e){}}}
+};
+
+
+// ---------- PNJ : réutilise le même rig Mixamo et les mêmes animations déjà chargées ----------
+function clonerSquelette(source){
+ const clone=source.clone(true);
+ const osParNom=new Map();
+ clone.traverse(o=>{if(o.isBone&&o.name)osParNom.set(o.name,o)});
+ const origSkinned=[];source.traverse(o=>{if(o.isSkinnedMesh)origSkinned.push(o)});
+ const cloneSkinned=[];clone.traverse(o=>{if(o.isSkinnedMesh)cloneSkinned.push(o)});
+ for(let i=0;i<origSkinned.length;i++){
+  const sm=cloneSkinned[i],om=origSkinned[i];
+  if(!sm||!om||!om.skeleton)continue;
+  const bones=om.skeleton.bones.map(b=>osParNom.get(b.name)||b);
+  sm.bind(new THREE.Skeleton(bones,om.skeleton.boneInverses.map(m=>m.clone())),sm.bindMatrix.clone());
+ }
+ return clone;
+}
+PERSO.creerPNJ=function(cible,opts){
+ if(!PERSO.ready||!PERSO.holder||!PERSO.clips)return null;
+ const rig=clonerSquelette(PERSO.holder);
+ const mixer=new THREE.AnimationMixer(rig),actions={};
+ Object.keys(PERSO.clips).forEach(k=>{
+  const a=mixer.clipAction(PERSO.clips[k]);
+  a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(k==='idle'?1:0);
+  actions[k]=a;
+ });
+ if(cible&&cible.add)cible.add(rig);
+ return{rig,mixer,actions,update(dt,spd,isRun){
+  mixer.update(Math.min(Math.max(dt,0),.05));
+  const v=spd||0,k=v>CFG.seuilCourse&&actions.run?'run':(v>CFG.seuilMarche&&actions.walk?'walk':'idle');
+  Object.keys(actions).forEach(n=>{
+   const a=actions[n],tgt=n===k?1:0,w=a.getEffectiveWeight();
+   a.setEffectiveWeight(w+(tgt-w)*Math.min(1,dt*8));
+   if(n==='walk')a.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseMarche,.4,2.2)*CFG.cadenceMarche;
+   if(n==='run')a.timeScale=THREE.MathUtils.clamp(v/CFG.vitesseCourse,.5,1.4);
+  });
+ }};
 };
 
 window.PERSO=PERSO;
