@@ -555,6 +555,16 @@ function reparerPointes(root,mixer,actions){
   const nb=new Uint32Array(deg[N]),pos=deg.slice(0,N);
   for(let t=0;t+2<idx.length;t+=3){const a=idx[t],b=idx[t+1],c=idx[t+2];nb[pos[a]++]=b;nb[pos[a]++]=c;nb[pos[b]++]=a;nb[pos[b]++]=c;nb[pos[c]++]=a;nb[pos[c]++]=b}
   return{m,N,deg,nb,bad:new Uint8Array(N),d:new Float32Array(N*3)}});
+ // zone des pieds (jusqu'à ~14 % de la hauteur au-dessus de la cheville) : chaque sommet y est comparé à ce qu'il ferait s'il était collé à son os le plus proche (pied, orteil, genou)
+ info.forEach(I=>{I.reg=null;try{const m=I.m,sk=m.skeleton,bpos=sk.bones.map((b,j)=>new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(sk.boneInverses[j]).invert()));
+  const nm=sk.bones.map(b=>cle(b.name).toLowerCase()),ih=nm.indexOf('hips'),ihd=nm.indexOf('head'),ilf=nm.indexOf('leftfoot'),irf=nm.indexOf('rightfoot'),jf=[];
+  nm.forEach((k,j)=>{if(/foot|toe/.test(k)||/^(left|right)leg$/.test(k))jf.push(j)});
+  if(ih<0||ihd<0||ilf<0||irf<0||!jf.length)return;
+  const up=bpos[ihd].clone().sub(bpos[ih]).normalize(),sol=Math.min(bpos[ilf].dot(up),bpos[irf].dot(up)),H=bpos[ihd].dot(up)-sol,pa=m.geometry.attributes.position,w=new THREE.Vector3(),reg=[],near=[];
+  for(let i=0;i<I.N;i++){w.fromBufferAttribute(pa,i).applyMatrix4(m.bindMatrix);
+   if(w.dot(up)-sol<.14*H){let bj=jf[0],bd=1e30;for(const j of jf){const dd=w.distanceToSquared(bpos[j]);if(dd<bd){bd=dd;bj=j}}reg.push(i);near.push(bj)}}
+  I.reg=reg;I.near=near;I.jf=jf;I.rig=new Uint8Array(I.N);I.Mj={};jf.forEach(j=>I.Mj[j]=new THREE.Matrix4())}catch(e){warn('zone pieds',e)}});
+ const RV=new THREE.Vector3(),seuilR=.06*Hl;
  const v=new THREE.Vector3(),poses=[['idle',.2],['walk',.12],['walk',.37],['walk',.62],['walk',.87],['run',.12],['run',.37],['run',.62],['run',.87]];
  const noms=Object.keys(actions);
  poses.forEach(([k,f])=>{const A=actions[k];if(!A)return;
@@ -563,10 +573,17 @@ function reparerPointes(root,mixer,actions){
    for(let i=0;i<I.N;i++){v.fromBufferAttribute(pa,i);const x=v.x,y=v.y,z=v.z;I.m[fn](i,v);I.d[i*3]=v.x-x;I.d[i*3+1]=v.y-y;I.d[i*3+2]=v.z-z}
    for(let i=0;i<I.N;i++){const a=I.deg[i],b=I.deg[i+1];if(b<=a)continue;let sx=0,sy=0,sz2=0;for(let q=a;q<b;q++){const j=I.nb[q]*3;sx+=I.d[j];sy+=I.d[j+1];sz2+=I.d[j+2]}
     const n=b-a,dx=I.d[i*3]-sx/n,dy=I.d[i*3+1]-sy/n,dz=I.d[i*3+2]-sz2/n;
-    if(dx*dx+dy*dy+dz*dz>seuil*seuil)I.bad[i]=1}})});
+    if(dx*dx+dy*dy+dz*dz>seuil*seuil)I.bad[i]=1}
+   if(I.reg){const m=I.m,sk=m.skeleton;I.jf.forEach(j=>I.Mj[j].multiplyMatrices(sk.bones[j].matrixWorld,sk.boneInverses[j]));
+    for(let k=0;k<I.reg.length;k++){const i=I.reg[k];v.fromBufferAttribute(pa,i);RV.copy(v).applyMatrix4(m.bindMatrix).applyMatrix4(I.Mj[I.near[k]]).applyMatrix4(m.bindMatrixInverse);
+     const dx=v.x+I.d[i*3]-RV.x,dy=v.y+I.d[i*3+1]-RV.y,dz=v.z+I.d[i*3+2]-RV.z;
+     if(dx*dx+dy*dy+dz*dz>seuilR*seuilR)I.rig[i]=1}}})});
  noms.forEach(n=>actions[n].setEffectiveWeight(0));
  // réparation : le sommet reprend la peau du voisin sain le plus proche (plusieurs passes si la pointe fait plusieurs sommets)
  let total=0;
+ info.forEach(I=>{if(!I.reg)return;const g=I.m.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight;let ch=false;
+  for(let k=0;k<I.reg.length;k++){const i=I.reg[k];if(!I.rig[i])continue;si.setXYZW(i,I.near[k],0,0,0);sw.setXYZW(i,1,0,0,0);I.bad[i]=0;total++;ch=true}
+  if(ch){si.needsUpdate=true;sw.needsUpdate=true}});
  info.forEach(I=>{const g=I.m.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,w=new THREE.Vector3();let ch=false;
   for(let pass=0;pass<4;pass++){let fait=0;const aFaire=[];
    for(let i=0;i<I.N;i++)if(I.bad[i]){let best=-1,bd=1e30;v.fromBufferAttribute(pa,i);
