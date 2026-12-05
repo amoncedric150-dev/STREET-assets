@@ -30,11 +30,11 @@ const CFG={
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:.005,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:.018,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
- attenteFoulee:.4,     // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
+ attenteFoulee:.25,     // secondes : joystick lâché en pleine foulée → on laisse la foulée aller jusqu'au prochain appui de pied (au plus cette durée) avant de passer à l'Idle
  fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
@@ -46,11 +46,11 @@ const CFG={
  ambiance:.16,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.26,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
- pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
+ pinPieds:false,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
  habitsClair:0,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
  reliefHabits:1.5,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
- contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
+ contactPieds:false,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
  contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
@@ -881,6 +881,10 @@ PERSO.update=function(P,dt){
   const r0=(arret?16:18)+60*wiV,r=ecart<0?Math.max(20,r0):r0;
   PERSO.base-=ecart*(1-Math.exp(-r*dt));
   PERSO.model.position.y=PERSO.base+bob;
+  // Plancher dur : aucun talon ni pointe ne peut s'enfoncer sous le sol (supprime l'effet « sol mou »)
+  P.m.updateMatrixWorld(true);
+  const _minY=S.bas(),_solY=P.m.position.y+CFG.contactSol;
+  if(_minY<_solY){const _lift=_solY-_minY;PERSO.model.position.y+=_lift;PERSO.base+=_lift;P.m.updateMatrixWorld(true);}
   // contact des pieds en marche / course. Le corps est calé sur le pied le plus bas, mais l'AUTRE pied pouvait rester en l'air à son appui (surtout le pied avant, jambe tendue, au contact du talon).
   // 1) chaque pied dont la semelle approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (y du joueur + contactSol) · un pied enfoncé dans le sol est remonté
   // 2) si la jambe est déjà tendue au maximum et ne peut plus descendre, le bassin descend de la différence (sinon le pied resterait flottant) · un pied vraiment en l'air (balancier) n'est pas touché
