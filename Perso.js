@@ -21,16 +21,16 @@ const CFG={
  texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
  texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
- rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
- envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
- saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
+ rugosite:.5,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
+ envPerso:.18,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
+ saturation:1.28,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
  versionCache:'1',    // les fichiers du personnage (GLB/FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
  hauteur:3.1,          // hauteur du joueur en mètres (le modèle est mis à l'échelle tout seul) · 0 = le personnage garde SA PROPRE taille d'origine (≈ 1,8 m)
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:-.012,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:.002,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -38,7 +38,7 @@ const CFG={
  fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
- cadenceMarche:1.15,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
+ cadenceMarche:1.22,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
  redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
  ombreReelle:false,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
@@ -49,9 +49,9 @@ const CFG={
  pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
  habitsClair:0,       // 0 à 1 : éclaircit les tons très sombres (habits / casquette noirs) AVANT l'éclairage, donc proportionnellement à la lumière : à la lumière du soleil les plis et le relief restent visibles au lieu d'un noir pur · 0 = désactivé · 1 = fort
- reliefHabits:1.5,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
+ reliefHabits:1.8,     // force du relief (normal map) des vêtements : 1 = d'origine · 1,3 = plis un peu plus marqués
  contactPieds:true,    // true : en marche / course, chaque pied qui approche du sol est posé dessus, à la même hauteur que le pied à l'Idle (contactSol) · false : désactivé
- contactBande:[.07,.16], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
+ contactBande:[.09,.20], // en mètres : un pied à moins de 7 cm du sol est posé à fond ; entre 7 et 16 cm la correction s'estompe ; au-delà (pied en l'air) rien ne bouge
  diagMarche:false,    // true : en marche / course, affiche toutes les 2 s l'écart du pied le plus bas au sol (0 = bien posé) → mets false quand c'est réglé
  normalMap:true,       // mettre false pour alléger sur mobile (enlève le relief, garde la couleur)
  debug:false
@@ -232,19 +232,24 @@ function lumiere(m){
      'float rgM=(1.0-smoothstep(.16,.30,rgS))*(1.0-smoothstep(.55,.75,rgL));float rgR=clamp(rgL*3.2+.10,0.0,1.0);'+
      'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(rgR,rgR*.07,rgR*.05),rgM);':'')+clair)
     .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+
-     'vec3 plU=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);vec3 plN=normalize(normal);float plH=dot(plN,plU)*.5+.5;'+ // 1 = surface tournée vers le haut, 0 = vers le bas
-     'vec3 plD=normalize((viewMatrix*vec4(uPDir,0.0)).xyz);float plNL=clamp(dot(plN,plD)*.5+.5,0.0,1.0);plNL*=plNL;'+ // 1 = surface tournée vers la lune / le soleil : donne du relief au corps (côté éclairé, côté ombre) au lieu d'un aplat
+     'vec3 plU=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);vec3 plN=normalize(normal);vec3 plV=normalize(vViewPosition);float plH=dot(plN,plU)*.5+.5;'+ // 1 = surface tournée vers le haut, 0 = vers le bas
+     'float plRim=pow(1.0-clamp(abs(dot(plN,plV)),0.0,1.0),2.4);'+
+     'vec3 plD=normalize((viewMatrix*vec4(uPDir,0.0)).xyz);float plDotND=dot(plN,plD);float plNL=clamp(plDotND*.5+.5,0.0,1.0);plNL*=plNL;'+ // 1 = surface tournée vers la lune / le soleil : donne du relief au corps
      'vec2 plq=vec2((uPPos.x-uLampP.x)*uLampP.z,(uLampP.y-uPPos.z)*uLampP.z);'+
      'float pll=texture2D(uLampMap,clamp(plq,0.0,1.0)).r*step(0.0,min(plq.x,plq.y))*step(max(plq.x,plq.y),1.0);'+
      'float plL=dot(plO,vec3(.299,.587,.114));vec3 plB=plO;'+
-     'vec3 plA=mix(plO,pow(max(plO,vec3(.0001)),vec3(.78)),.25);'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière (sinon noir × lumière = noir), sans changer sa teinte
-     'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.20);'+ // lampadaire un peu moins orange : un habit noir ne doit pas virer au marron
-     'float plW=1.0-.5*smoothstep(.3,.8,plL);'+ // les tons clairs (t-shirt) sont moins relevés : ils ne brûlent pas
+     'float plWrap=clamp((plDotND+.5)/1.5,0.0,1.0);float plTerm=plWrap*(1.0-smoothstep(.15,.75,max(0.0,plDotND)));'+ // Subsurface Scattering (SSS) : diffusion chaude dans la zone d'ombre
+     'vec3 plBack=normalize(plD+plN*.45);float plTrans=pow(clamp(dot(plV,-plBack),0.0,1.0),3.0)*(.35+.65*plRim);'+ // translucidité rétroéclairée (oreilles, bords fins)
+     'float plSkin=smoothstep(.02,.12,plB.r-plB.b)*smoothstep(.01,.08,plB.r-plB.g)*smoothstep(.08,.25,plL);'+ // cible uniquement la peau (sans teinter les vêtements)
+     'vec3 plA=mix(plO,pow(max(plO,vec3(.0001)),vec3(.78)),.25);'+ // couleur « relevée » : un habit noir reflète quand même un peu la lumière
+     'vec3 plC=mix(vec3(dot(uLampCol,vec3(.333))),uLampCol,.20);'+ // lampadaire un peu moins orange
+     'float plW=1.0-.5*smoothstep(.3,.8,plL);'+ // les tons clairs (t-shirt) sont moins relevés
      'totalEmissiveRadiance+=plB*uPAmb*(.6+.4*plH);'+
-     'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.25+.75*plH)*.58*plW;'+ // lumière des lampadaires (même carte de lumière que le sol)
-     'totalEmissiveRadiance+=plB*uPLift*uPNight*(.15*(.4+.6*plH)+.85*plNL)*plW;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
+     'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.25+.75*plH)*.58*plW;'+ // lumière des lampadaires
+     'totalEmissiveRadiance+=plB*vec3(1.0,.36,.22)*plSkin*(.42*plTerm+.85*plTrans);'+ // Subsurface Scattering sur la peau et les oreilles
+     'totalEmissiveRadiance+=plB*uPLift*uPNight*(.15*(.4+.6*plH)+.85*plNL)*plW;') // lumière naturelle de nuit
   }catch(e){warn('lumière',e)}};
- m.customProgramCacheKey=()=>'persoLum2'+(rouge?'R':'')+(clair.length>30?'C':'');
+ m.customProgramCacheKey=()=>'persoLum4'+(rouge?'R':'')+(clair.length>30?'C':'');
  m.needsUpdate=true}
 
 // ---------- matériau : garantit que le personnage réagit au soleil, à l'hémisphère et au ciel ----------
@@ -680,7 +685,7 @@ PERSO.startLoad=function(){
     ms.forEach(m=>{
      if(!m)return;
      eclairer(m);if(!/lash|hair|cil/i.test(m.name||'')){m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null}
-     for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?CFG.texCouleur:tk==='normalMap'?CFG.texNormal:CFG.texAutres;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
+     for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?CFG.texCouleur:tk==='normalMap'?CFG.texNormal:CFG.texAutres;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?4:1}
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,/eye|oeil/i.test(m.name||'')?.25:CFG.rugosite);
