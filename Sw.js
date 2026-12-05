@@ -14,7 +14,7 @@
    ============================================================================ */
 'use strict';
 
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const PREFIX = 'ny-cache-';
 const CACHE = PREFIX + CACHE_VERSION;
 
