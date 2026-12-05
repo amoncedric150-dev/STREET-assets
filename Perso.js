@@ -24,8 +24,10 @@ const CFG={
  rugosite:.85,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
  envPerso:.12,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
  saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
+ versionCache:'1',    // les fichiers du personnage (FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
- hauteur:3.1,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
+ hauteur:0,            // 0 = le personnage garde SA PROPRE taille (celle du fichier Mixamo, ≈ 1,8 m) · un nombre (ex. 3.1) = on le force à cette hauteur en mètres
+ echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
  contactSol:-.025,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
@@ -71,20 +73,63 @@ function getGLTF(){
 }
 
 // Préchargement : les octets des FBX (modèle + animations) arrivent pendant le téléchargement de la ville ; ils ne sont décodés qu'ensuite
-const PREF=new Map();
+const PREF=new Map(),PREFN={},TM={octets:0,decodage:0,os:0,chauffe:0};let PERSO_CACHE=0;
+// Télécharge un fichier en comptant les octets reçus (la progression s'affiche dans l'écran de chargement)
+function lireOctets(u){
+ const st=PREFN[u]={n:0,tot:0,fin:false};
+ const ouvrir=(typeof caches!=='undefined')?caches.open('perso-fbx-'+CFG.versionCache).catch(()=>null):Promise.resolve(null);
+ const reseau=cache=>fetch(u).then(r=>{if(!r.ok)throw new Error('http '+r.status);st.tot=+(r.headers.get('content-length')||0);
+  if(!r.body||!r.body.getReader)return r.arrayBuffer().then(b=>{st.n=b.byteLength;return b});
+  const rd=r.body.getReader(),ch=[];
+  const lire=()=>rd.read().then(x=>{
+   if(x.done){const out=new Uint8Array(st.n);let o=0;ch.forEach(c=>{out.set(c,o);o+=c.length});ch.length=0;return out.buffer}
+   ch.push(x.value);st.n+=x.value.length;return lire()});
+  return lire()}).then(b=>{if(cache)try{cache.put(u,new Response(b,{headers:{'Content-Type':'application/octet-stream'}})).catch(()=>{})}catch(e){}return b});
+ return ouvrir.then(cache=>{
+  if(!cache)return reseau(null);
+  return cache.match(u).catch(()=>null).then(r=>r?r.arrayBuffer().then(b=>{st.n=st.tot=b.byteLength;PERSO_CACHE=1;return b}):reseau(cache))})
+  .then(b=>{st.fin=true;return b},e=>{st.fin=true;throw e})}
 function precharger(){
  if(!CFG.prechargement||typeof fetch==='undefined')return;
  const L=[CFG.modele[0]];Object.keys(CFG.anims).forEach(k=>L.push(CFG.anims[k][0]));
- L.forEach(u=>{if(!u||!/^https?:/i.test(u)||PREF.has(u))return;
-  try{PREF.set(u,fetch(u).then(r=>{if(!r.ok)throw new Error('http '+r.status);return r.arrayBuffer()}).catch(e=>{warn('préchargement',u,e.message||e);return null}))}catch(e){}})}
+ L.forEach(u=>{if(!u||PREF.has(u))return;
+  try{PREF.set(u,lireOctets(u).catch(e=>{warn('préchargement',u,e.message||e);return null}))}catch(e){}})}
+// Textures du personnage : décodées UNE par UNE et réduites tout de suite (avant : toutes les grandes images d'un coup en mémoire = très lent, risque de plantage Safari)
+let FILE_TEX=Promise.resolve(),TexReduite=null;
+function creerTexReduite(){
+ if(TexReduite)return TexReduite;
+ TexReduite=class extends THREE.TextureLoader{
+  load(url,onLoad,onProgress,onError){
+   const tex=new THREE.Texture();
+   const full=/^(blob:|data:|https?:)/i.test(url)?url:(this.path||'')+url;
+   const src=this.manager&&this.manager.resolveURL?this.manager.resolveURL(full):full;
+   FILE_TEX=FILE_TEX.then(()=>new Promise(fin=>{
+    let fini=false;const fermer=()=>{if(fini)return;fini=true;clearTimeout(to);fin()};
+    const to=setTimeout(()=>{if(onError)onError(new Error('texture trop lente'));fermer()},20000);
+    const im=new Image();if(!/^(blob:|data:)/i.test(src))im.crossOrigin='anonymous';
+    im.onload=()=>{try{
+      const mx=Math.max(CFG.texCouleur,CFG.texNormal),w0=im.naturalWidth||im.width,h0=im.naturalHeight||im.height;
+      if(w0&&h0&&Math.max(w0,h0)>mx){const sc=mx/Math.max(w0,h0),w=Math.max(1,Math.round(w0*sc)),h=Math.max(1,Math.round(h0*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;
+       const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tex.image=cv;im.onload=im.onerror=null;im.src=''}
+      else tex.image=im;
+      tex.needsUpdate=true;if(onLoad)onLoad(tex)}catch(e){if(onError)onError(e)}
+     fermer()};
+    im.onerror=e=>{if(onError)onError(e);fermer()};
+    im.src=src})).catch(()=>{});
+   return tex}};
+ return TexReduite}
+// Décodage du FBX : les textures passent par le chargeur ci-dessus ; pour une animation, aucune texture n'est chargée (inutile)
+function parseFBX(loader,buf,u){
+ const anim=Object.keys(CFG.anims).some(k=>CFG.anims[k].indexOf(u)>=0);
+ const TL0=THREE.TextureLoader;let change=false;
+ try{THREE.TextureLoader=anim?class extends TL0{load(){return new THREE.Texture()}}:creerTexReduite();change=true}catch(e){}
+ try{return loader.parse(buf,THREE.LoaderUtils.extractUrlBase(u))}finally{if(change)try{THREE.TextureLoader=TL0}catch(e){}}}
 function chargerUrl(loader,u,ok,ko){
- const p=PREF.get(u);
- if(!p||!(THREE.FBXLoader&&loader instanceof THREE.FBXLoader))return loader.load(u,ok,undefined,ko);
- PREF.delete(u); // les octets sont libérés dès qu'ils sont décodés
- p.then(buf=>{
-  if(!buf)return loader.load(u,ok,undefined,ko);
-  let o;try{o=loader.parse(buf,THREE.LoaderUtils.extractUrlBase(u))}catch(e){warn('décodage',u,e);return loader.load(u,ok,undefined,ko)}
-  ok(o)})}
+ if(!(THREE.FBXLoader&&loader instanceof THREE.FBXLoader))return loader.load(u,ok,undefined,ko);
+ const p=PREF.get(u);PREF.delete(u); // les octets sont libérés dès qu'ils sont décodés
+ const t0=performance.now();
+ (p||lireOctets(u)).then(buf=>{if(!buf)throw new Error('fichier non reçu');const t1=performance.now();TM.octets+=t1-t0;const o=parseFBX(loader,buf,u);TM.decodage+=performance.now()-t1;return o})
+  .then(o=>ok(o),e=>{warn('chargement',u,e&&e.message||e);ko(e)})}
 try{precharger()}catch(e){}
 
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
@@ -478,6 +523,8 @@ function verifierPose(root,holder,bones,mixer,actions,RCS){
 function prechauffer(root){
  try{if(typeof r!=='undefined'&&r&&r.initTexture)root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;['map','normalMap','roughnessMap'].forEach(k=>{if(m[k])try{r.initTexture(m[k])}catch(e){}})})})}catch(e){}
  try{if(typeof r!=='undefined'&&typeof scene!=='undefined'&&typeof cam!=='undefined')r.compile(scene,cam)}catch(e){}}
+function tempsStats(){let n=0;Object.keys(PREFN).forEach(k=>n+=PREFN[k].n);const f=x=>(x/1000).toFixed(1)+' s';
+ return ' · ⏱ attente fichiers '+f(TM.octets)+' ('+(n/1048576).toFixed(0)+' Mo'+(PERSO_CACHE?', depuis la mémoire de l’iPhone':'')+') · décodage '+f(TM.decodage)+' · os '+f(TM.os)+' · préchauffage '+f(TM.chauffe)}
 function triangles(root){let n=0;root.traverse(o=>{if(o.isMesh&&o.geometry){const g=o.geometry;n+=g.index?g.index.count/3:(g.attributes.position?g.attributes.position.count/3:0)}});return Math.round(n/1000)+' k'}
 
 // ---------- joueur ----------
@@ -492,6 +539,9 @@ PERSO._started=false;
 PERSO.initPlayer=function(P){PERSO.P=P;};
 PERSO.startLoad=function(){
  const P=PERSO.P;if(!P||PERSO._started)return PERSO.pret;PERSO._started=true;
+ const prog=setInterval(()=>{try{if(typeof bootSet!=='function')return;let n=0,tot=0,fin=true;Object.keys(PREFN).forEach(k=>{n+=PREFN[k].n;tot+=PREFN[k].tot;if(!PREFN[k].fin)fin=false});
+  if(fin)bootSet('Préparation du personnage…',.97);else bootSet('Téléchargement du personnage… '+(tot?Math.round(100*n/tot)+' %':(n/1048576).toFixed(0)+' Mo'),.94+.03*(tot?Math.min(1,n/tot):0))}catch(e){}},400);
+ PERSO.pret.then(()=>clearInterval(prog));
  const isFBX=CFG.modele.some(u=>/\.fbx(\?|$)/i.test(u));
  const mLoader=isFBX?(THREE.FBXLoader?new THREE.FBXLoader():null):getGLTF();
  if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
@@ -513,7 +563,7 @@ PERSO.startLoad=function(){
    if(mnY>mxY){const b=new THREE.Box3().setFromObject(root);return{mnY:b.min.y,mxY:b.max.y}}return{mnY,mxY}};
   const box=skinnedBox(),h=box.mxY-box.mnY;
   if(!(h>0)){throw new Error('modèle vide')}
-  const s=CFG.hauteur/h;root.scale.multiplyScalar(s);
+  const s=CFG.hauteur>0?CFG.hauteur/h:(h>20?.01:1)*CFG.echelle;root.scale.multiplyScalar(s); // hauteur 0 : taille d'origine du modèle (un FBX Mixamo est en centimètres : ×0,01 pour avoir des mètres)
   holder.updateMatrixWorld(true);
   const b2=skinnedBox();root.position.y-=b2.mnY; // pieds à y = 0
   log('hauteur brute',h.toFixed(2),'échelle',s.toFixed(4));
@@ -583,12 +633,12 @@ PERSO.startLoad=function(){
    PERSO.ombreOk=ombreOk; // true : le jeu ne dessine plus la capsule pour le joueur
    PERSO.ready=true};
   return noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
-   .then(o=>{ajouter(k,o.animations&&o.animations[0],o)})
+   .then(o=>{const t=performance.now();ajouter(k,o.animations&&o.animations[0],o);TM.os+=performance.now()-t})
    .catch(e=>warn('animation',k,e.message))),Promise.resolve())
    .then(()=>{let corr='';try{corr=' · os : '+PERSO.methode+verifierPose(root,holder,bones,mixer,PERSO.actions,RCS)}catch(e){warn('vérification pose',e)}
    montrer();
-   try{prechauffer(root)}catch(e){warn('préchauffage',e)} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
-   PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
+   {const t=performance.now();try{prechauffer(root)}catch(e){warn('préchauffage',e)}TM.chauffe=performance.now()-t} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
+   PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+tempsStats()+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')',30000)});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
  return PERSO.pret; // l'écran de chargement du jeu attend cette promesse : le personnage est prêt (modèle + Idle + Marche + Course) AVANT que la scène s'affiche
