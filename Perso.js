@@ -21,16 +21,16 @@ const CFG={
  texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
  texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
- rugosite:.85,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
- envPerso:.12,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
+ rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
+ envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
  saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
  versionCache:'1',    // les fichiers du personnage (FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
- hauteur:0,            // 0 = le personnage garde SA PROPRE taille (celle du fichier Mixamo, ≈ 1,8 m) · un nombre (ex. 3.1) = on le force à cette hauteur en mètres
+ hauteur:3.1,          // hauteur du joueur en mètres (le modèle est mis à l'échelle tout seul) · 0 = le personnage garde SA PROPRE taille d'origine (≈ 1,8 m)
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:-.025,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:-.012,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -501,6 +501,25 @@ function capaciteBas(L){
  const l=_ja.distanceTo(_jb)+_jb.distanceTo(_jc)-.002,dx=_jc.x-_ja.x,dy=_jc.y-_ja.y,dz=_jc.z-_ja.z,n2=dx*dx+dy*dy+dz*dz;
  return dy+Math.sqrt(Math.max(0,dy*dy-n2+l*l))}
 
+// ---------- peau (skinning) : poids des sommets réparés ----------
+// Des sommets (souvent ceux des chaussures) peuvent avoir des poids qui ne totalisent pas 1, ou aucun poids : ils sont alors tirés vers l'origine / la hanche et forment des « traits » étirés vers le haut.
+// On remet chaque poids à total 1 ; un sommet sans aucun poids est collé à l'os le plus proche.
+function reparerPoids(root){
+ let n=0;const v=new THREE.Vector3();
+ root.updateMatrixWorld(true);
+ root.traverse(o=>{
+  if(!o.isSkinnedMesh||!o.geometry||!o.skeleton)return;
+  const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,pos=g.attributes.position;if(!si||!sw||!pos)return;
+  const orph=[];let chg=false;
+  for(let i=0;i<sw.count;i++){const a=sw.getX(i),b=sw.getY(i),c=sw.getZ(i),d=sw.getW(i),t=a+b+c+d;
+   if(!(t>1e-4))orph.push(i);else if(Math.abs(t-1)>.002){sw.setXYZW(i,a/t,b/t,c/t,d/t);chg=true;n++}}
+  if(orph.length){
+   const bp=o.skeleton.bones.map(b=>b.getWorldPosition(new THREE.Vector3()));bp.forEach(q=>o.worldToLocal(q));
+   orph.forEach(i=>{v.fromBufferAttribute(pos,i);let bj=0,bd=1e30;for(let j=0;j<bp.length;j++){const dd=v.distanceToSquared(bp[j]);if(dd<bd){bd=dd;bj=j}}
+    si.setXYZW(i,bj,0,0,0);sw.setXYZW(i,1,0,0,0);n++});chg=true;si.needsUpdate=true}
+  if(chg)sw.needsUpdate=true});
+ return n}
+
 // ---------- vérification de la pose : le personnage doit être DEBOUT et de face avec l'Idle, sinon on corrige tout seul ----------
 function verifierPose(root,holder,bones,mixer,actions,RCS){
  const par=n=>bones.find(b=>cle(b.name).toLowerCase()===n);
@@ -547,6 +566,7 @@ PERSO.startLoad=function(){
  if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
  charger(mLoader,CFG.modele).then(gltf=>{
   const root=gltf.scene||gltf;
+  let poidsRep=0;try{poidsRep=reparerPoids(root)}catch(e){warn('poids',e)}
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
   // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
@@ -638,7 +658,7 @@ PERSO.startLoad=function(){
    .then(()=>{let corr='';try{corr=' · os : '+PERSO.methode+verifierPose(root,holder,bones,mixer,PERSO.actions,RCS)}catch(e){warn('vérification pose',e)}
    montrer();
    {const t=performance.now();try{prechauffer(root)}catch(e){warn('préchauffage',e)}TM.chauffe=performance.now()-t} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
-   PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+tempsStats()+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')',30000)});
+   PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+(poidsRep?' · '+poidsRep+' sommets de peau réparés':'')+tempsStats()+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')',30000)});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
  return PERSO.pret; // l'écran de chargement du jeu attend cette promesse : le personnage est prêt (modèle + Idle + Marche + Course) AVANT que la scène s'affiche
