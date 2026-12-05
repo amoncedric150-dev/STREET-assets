@@ -167,6 +167,13 @@ function applyTOD(now){
   col('fog',scene.fog.color);scene.background.copy(scene.fog.color);
   let lv=c01(L('lamp')),wv=c01(L('win'));if(h>=12&&h<21){const f=smt(17.5,19.75,h),g=smt(19.75,21,h);lv=h<17.5?0:(.06+.89*f)-.10*g;wv=h<17.5?0:(.02+.83*f)-.05*g} // heure du JEU : rien avant 17 h 30, puis tout s'allume (≈ 95 % à 19 h 45), raccord doux avec le crépuscule à 21 h
   TOD.lamp=lv;WIN.value=wv;TOD.label=(s<.5?A:B).n;
+  if(LODMAT){
+   const nf=Math.max(lv,TOD.moon?.85:0);
+   LODMAT.color.setHex(0x090b0f).lerp(new THREE.Color(0x020305),nf);
+   LODMAT.envMapIntensity=0.75*(1-nf)+0.05*nf;
+   LODMAT.metalness=0.45*(1-nf)+0.12*nf;
+   LODMAT.roughness=0.35*(1-nf)+0.92*nf;
+  }
   if(SKYREADY){const envI=Math.max(0,L('env')),key=sA+'|'+sB+'|'+Math.round(fs*40)+'|'+Math.round(oA*(NUIT_LITE&&moon?24:72))+'|'+Math.round(oB*(NUIT_LITE&&moon?24:72))+'|'+Math.round(envI*40);
    // clé grossière (pas de 5° de rotation, 2,5 % de fondu) + délai minimal doublé si le jeu rame → plus de PMREM en continu
    const gap=ENV_GAP*(TOD.dt>.034?2:1)*(NUIT_LITE&&moon?2:1);
@@ -553,7 +560,7 @@ let LOD_D=IS_MOBILE?155:340;const LOD_H=30; // LOD : au-delà de LOD_D m, les b�
 function bldBoxes(t,all){const a=t.px.instanceMatrix.array,pb=t.pb;for(let i=0,n=t.bs.length;i<n;i++){const o=i*16;if(all){a[o]=pb[o];a[o+5]=pb[o+5];a[o+10]=pb[o+10]}else{a[o]=a[o+5]=a[o+10]=0}}t.px.instanceMatrix.needsUpdate=true}
 function bldReset(t){if(!t.bm)return;const bs=t.bs,bm=t.bm;for(let i=0;i<bs.length;i++)if(bs[i]){bs[i]=0;if(bm[i])bm[i].visible=true}t.nb=0}
 function setLod(t,on){if(on){if(t.bm){bldReset(t);bldBoxes(t,true)}for(const b of t.bld){b.userData._lv=b.visible;b.visible=false}t.px.visible=true}else{for(const b of t.bld)b.visible=b.userData._lv!==false;t.px.visible=false;if(t.bm)bldBoxes(t,false)}}
-const TC_NEAR=IS_MOBILE?60:150,TC_SHADOW=IS_MOBILE?65:450,TC_HYST=25;
+const TC_NEAR=IS_MOBILE?45:150,TC_SHADOW=IS_MOBILE?65:450,TC_HYST=25;
 const _tcPM=new THREE.Matrix4(),_tcFC=new THREE.Frustum(),_tcFS=new THREE.Frustum(),_tcBB=new THREE.Box3();
 function tileShowAll(){TILEG.forEach(t=>{if(t.lod){t.lod=false;setLod(t,false)}else if(t.bm&&t.nb){bldReset(t);bldBoxes(t,false);t.px.visible=false}t.g.visible=true;t.vis=true;if(!t.sh){t.cast.forEach(m=>m.castShadow=true);t.sh=true}})} // avant toute capture de la carte
 function tileCull(){
@@ -732,7 +739,7 @@ function getRoadMeshes(){
 }
 function groundAtCity(x,z){
  const k=cellAt(x,z),fallback=k>=0?MAP.GH[k]:MAP.g;
- if(Math.hypot(x-_gCacheX,z-_gCacheZ)<0.03&&_gCacheMap===MAP)return _gCacheY;
+ if(Math.hypot(x-_gCacheX,z-_gCacheZ)<0.08&&_gCacheMap===MAP)return _gCacheY;
  const rm=getRoadMeshes();
  if(rm.length){
   _roadOrig.set(x,MAP.g+3.0,z);_roadRc.set(_roadOrig,_roadDown);_roadRc.far=6.0;
@@ -790,9 +797,9 @@ function spawn(){
  let best=-1,bd=1e18;const L=MAP.list;
  for(let a=0;a<L.length;a++){const[x,z]=cellXZ(L[a]),d=x*x+z*z;if(d<bd){bd=d;best=L[a]}}
  if(best>=0){const[x,z]=cellXZ(best);P.x=x;P.z=z}else{P.x=0;P.z=0}
- P.y=groundAt(P.x,P.z);yaw=0;pitch=CAMP[camMode].pitch;camDist=wantDist;
+ P.y=groundAt(P.x,P.z);yaw=P.face+Math.PI;pitch=CAMP[camMode].pitch;camDist=wantDist;
  let tries=0;
- while(npcs.length<(IS_MOBILE?8:45)&&L.length&&tries++<20000){const k=L[Math.floor(Math.random()*L.length)],[x,z]=cellXZ(k),d=Math.hypot(x-P.x,z-P.z);
+ while(npcs.length<(IS_MOBILE?6:45)&&L.length&&tries++<20000){const k=L[Math.floor(Math.random()*L.length)],[x,z]=cellXZ(k),d=Math.hypot(x-P.x,z-P.z);
   if(d<6||d>260)continue;
   const m=makeHuman(pick(SHIRT),pick(PANTS),pick(SKIN));m.scale.setScalar(.95+Math.random()*.12);npcGroup.add(m);
   npcs.push({m,x,z,y:groundAt(x,z),h:Math.random()*6.28,rot:0,t:Math.random()*4,v:1.1+Math.random()*.7,spd:0})}
@@ -807,11 +814,11 @@ function updateNPC(n,dt){
 // ===== Commandes : joystick (déplacement) + glisser (caméra) =====
 // ===== Caméras : 2 profils (rue / lieu fermé) avec transition douce de l'un à l'autre =====
 const PH=(window.PERSO&&PERSO.cfg&&PERSO.cfg.hauteur)||3; // taille du joueur (le personnage fait 3 m, la caméra se règle dessus)
-const CAMP={street:{dist:1.7*PH,pitch:.3,tgt:.78*PH,look:.14*PH,min:3.5,max:22,fov:62},   // rue : 3e personne derrière et au-dessus, visée à l'épaule
+const CAMP={street:{dist:1.52*PH,pitch:.24,tgt:.76*PH,look:.12*PH,min:2.5,max:22,fov:62},   // rue : 3e personne derrière et au-dessus, visée à l'épaule
             indoor:{dist:1.1*PH,pitch:.5,tgt:.7*PH,look:.1*PH,min:1.6,max:5.5,fov:70}};      // lieu fermé : plus près, plus large (prêt pour les futurs intérieurs)
 let camMode='street',camK=0,camTrans=0;
 window.setCamMode=m=>{if(!CAMP[m]||m===camMode)return;camMode=m;camTrans=1.4;wantDist=CAMP[m].dist}; // à appeler en entrant / sortant d'un lieu : window.setCamMode('indoor') / ('street')
-let jx=0,jy=0,jid=null,yaw=0,pitch=CAMP.street.pitch,camDist=CAMP.street.dist,wantDist=CAMP.street.dist,lastDrag=-9;
+let jx=0,jy=0,jid=null,yaw=Math.PI,pitch=CAMP.street.pitch,camDist=CAMP.street.dist,wantDist=CAMP.street.dist,lastDrag=-9;
 const joy=document.getElementById('joy'),knob=document.getElementById('knob'),JR=44;
 function joyMove(e){const b=joy.getBoundingClientRect();let dx=e.clientX-(b.left+b.width/2),dy=e.clientY-(b.top+b.height/2);
  const l=Math.hypot(dx,dy);if(l>JR){dx*=JR/l;dy*=JR/l}knob.style.transform='translate('+dx+'px,'+dy+'px)';
@@ -2034,12 +2041,12 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,1.15); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:IS_MOBILE?1:0,ema:0,cool:0,warm:performance.now()/1000+4},PERF_K=[1,.9,.8,.7,.6,.52],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?[240,200,170,140,115,95][l]:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[110,95,82,70,60,52][l]}catch(_){}try{LOD_D=[200,180,160,140,125,110][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl,pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?500:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[90,78,68,58,50,42][l]}catch(_){}try{LOD_D=[165,145,125,110,95,82][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=IS_MOBILE?500:PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
  if(now<PERF.cool||now<PERF.warm)return;
- if(PERF.ema>(IS_MOBILE?1/20:1/FPS_CAP*1.17)&&PERF.lvl<PERF_K.length-1){PERF.lvl++;perfApply();PERF.cool=now+2;PERF.ema=0}}
+ if(PERF.ema>(IS_MOBILE?1/24:1/FPS_CAP*1.17)&&PERF.lvl<PERF_K.length-1){PERF.lvl++;perfApply();PERF.cool=now+2;PERF.ema=0}}
 perfApply();
 {const b=document.getElementById('bfps'),lab=()=>{b.textContent='Images : '+FPS_CAP};lab();b.onclick=()=>{FPS_CAP=FPS_CAP===30?60:30;try{localStorage.setItem('ny_fps',FPS_CAP)}catch(e){}PR_BASE=prBase();PERF.lvl=0;PERF.ema=0;PERF.cool=0;PERF.warm=performance.now()/1000+3;perfApply();lab()}}
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
