@@ -507,6 +507,10 @@ function capaciteBas(L){
 function reparerPoids(root){
  let n=0;const v=new THREE.Vector3();
  root.updateMatrixWorld(true);
+ // repère du squelette au repos : haut, hauteur du personnage, hauteur de la cheville
+ let REF=null;try{const B={};root.traverse(o=>{if(o.isBone)B[cle(o.name).toLowerCase()]=o});
+  if(B.hips&&B.head&&B.leftfoot&&B.rightfoot){const ph=B.hips.getWorldPosition(new THREE.Vector3()),pt=B.head.getWorldPosition(new THREE.Vector3()),pl=B.leftfoot.getWorldPosition(new THREE.Vector3()),pr=B.rightfoot.getWorldPosition(new THREE.Vector3());
+   const up=pt.clone().sub(ph).normalize(),sol=Math.min(pl.dot(up),pr.dot(up));REF={up,sol,H:Math.max(1e-6,pt.dot(up)-sol)}}}catch(e){}
  root.traverse(o=>{
   if(!o.isSkinnedMesh||!o.geometry||!o.skeleton)return;
   const g=o.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,pos=g.attributes.position;if(!si||!sw||!pos)return;
@@ -517,7 +521,23 @@ function reparerPoids(root){
    const bp=o.skeleton.bones.map(b=>b.getWorldPosition(new THREE.Vector3()));bp.forEach(q=>o.worldToLocal(q));
    orph.forEach(i=>{v.fromBufferAttribute(pos,i);let bj=0,bd=1e30;for(let j=0;j<bp.length;j++){const dd=v.distanceToSquared(bp[j]);if(dd<bd){bd=dd;bj=j}}
     si.setXYZW(i,bj,0,0,0);sw.setXYZW(i,1,0,0,0);n++});chg=true;si.needsUpdate=true}
-  if(chg)sw.needsUpdate=true});
+  if(chg)sw.needsUpdate=true;
+  // --- chaussures : un sommet de chaussure rattaché à un os LOIN du pied (genou, hanche…) est étiré en longue languette quand la jambe bouge → on le rattache au pied / orteil le plus proche
+  try{if(!REF)return;
+   const wv=new THREE.Vector3(),bw=o.skeleton.bones.map(b=>b.getWorldPosition(new THREE.Vector3()));
+   let top=-1e30;const N=pos.count;
+   for(let i=0;i<N;i++){wv.fromBufferAttribute(pos,i);o.localToWorld(wv);const hh=wv.dot(REF.up)-REF.sol;if(hh>top)top=hh}
+   if(top>.16*REF.H)return;                    // ce maillage n'est pas une paire de chaussures (il monte bien plus haut que la cheville)
+   const pieds=[];o.skeleton.bones.forEach((b,j)=>{const k=cle(b.name).toLowerCase();if(/foot|toe/.test(k))pieds.push(j)});if(!pieds.length)return;
+   let fix=0;
+   for(let i=0;i<N;i++){
+    const w=[sw.getX(i),sw.getY(i),sw.getZ(i),sw.getW(i)],ix=[si.getX(i),si.getY(i),si.getZ(i),si.getW(i)];
+    let k=0;for(let q=1;q<4;q++)if(w[q]>w[k])k=q;
+    wv.fromBufferAttribute(pos,i);o.localToWorld(wv);
+    if(wv.distanceTo(bw[ix[k]])<=.16*REF.H)continue;
+    let bj=pieds[0],bd=1e30;for(const j of pieds){const dd=wv.distanceToSquared(bw[j]);if(dd<bd){bd=dd;bj=j}}
+    si.setXYZW(i,bj,0,0,0);sw.setXYZW(i,1,0,0,0);fix++}
+   if(fix){si.needsUpdate=true;sw.needsUpdate=true;n+=fix}}catch(e){warn('chaussures',e)}});
  return n}
 
 // ---------- vérification de la pose : le personnage doit être DEBOUT et de face avec l'Idle, sinon on corrige tout seul ----------
