@@ -14,7 +14,7 @@
    ============================================================================ */
 'use strict';
 
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const PREFIX = 'ny-cache-';
 const CACHE = PREFIX + CACHE_VERSION;
 
@@ -27,12 +27,18 @@ const DUP_WAIT_MS = 60000;
 // Fichiers du même domaine que ton jeu qui peuvent être mis en cache (jamais .html / .js / .css : le code reste toujours frais)
 const SAME_ORIGIN_EXT = /\.(glb|gltf|fbx|bin|png|jpe?g|webp|gif|avif|ktx2|basis|hdr|exr|wasm)$/i;
 
+// Modèle GLB des oiseaux (pigeon + 12 animations intégrées)
+const BIRD_ASSETS = [
+  'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/Animaux/pigeon_-_stylized_3d_model%20(1).glb'
+];
+
 function cacheable(url) {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
   const h = url.hostname;
   // Ton propre domaine (ex. Models/new_york_city.glb de secours)
   if (url.origin === self.location.origin) return SAME_ORIGIN_EXT.test(url.pathname);
   // Tes modèles sur Cloudflare R2 (ville, lampadaires, poubelles, bouches d'eau…) : tous les fichiers
+  if (BIRD_ASSETS.indexOf(url.href) !== -1) return true;
   if (/\.r2\.dev$/i.test(h)) return true;
   // three.js & loaders : seulement les versions figées (three@0.147.0), donc jamais périmées
   if (h === 'cdn.jsdelivr.net') return /@\d+\.\d+\.\d+\//.test(url.pathname);
