@@ -21,8 +21,8 @@ const CFG={
  texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
  texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
- rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
- envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
+ rugosite:.42,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
+ envPerso:.22,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
  saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
  versionCache:'1',    // les fichiers du personnage (FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
@@ -30,7 +30,7 @@ const CFG={
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:-.012,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:0.0,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -207,11 +207,12 @@ function retargetDirect(clip,bones,nom){
 
 // ---------- lumière : le personnage reçoit la même « carte de lumière » des lampadaires que le sol ----------
 // (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
-const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.035,.04,.055)},uPLift:{value:0},uPDir:{value:new THREE.Vector3(.3,.8,.5).normalize()},uPNight:{value:1},uPClair:{value:CFG.habitsClair}};
+const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.035,.04,.055)},uPLift:{value:0},uPDir:{value:new THREE.Vector3(.3,.8,.5).normalize()},uPNight:{value:1},uPClair:{value:CFG.habitsClair},uPSunCol:{value:new THREE.Vector3(1,.95,.88)},uPNightF:{value:0}};
 function lumiere(m){
  if(!m||m.userData.persoLum)return;m.userData.persoLum=true;m.userData.lampOn=true; // lampOn : le jeu (patchLampLight) ne remplace plus ce shader par le sien
 
- const rouge=CFG.habitsRouge&&!/hair|lash|brow|eye|teeth|tongue|cil|cheveux|dent|langue/i.test(m.name||''); // yeux, dents, cheveux : jamais teintés
+ const rouge=CFG.habitsRouge&&!/hair|lash|brow|eye|teeth|tongue|cil|cheveux|dent|langue/i.test(m.name||'');
+ const estPeau=/skin|body|head|face|hand|arm|ear|peau|corps|tete/i.test(m.name||'')&&!/shirt|jean|pant|shoe|hair|eye|lash|brow|teeth|tongue|cloth/i.test(m.name||''); // yeux, dents, cheveux : jamais teintés
  // éclaircissement des tons très sombres : un habit noir (albédo ~0) × lumière du soleil = noir pur, sans plis. On remonte la couleur de base des pixels quasi noirs (en gardant leurs variations, donc les plis de la texture), puis c'est la vraie lumière du jeu qui les révèle avec le relief. Yeux, dents, cils : jamais touchés.
  const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));float plHi=smoothstep(.50,.92,dot(diffuseColor.rgb,vec3(.299,.587,.114)));diffuseColor.rgb*=mix(1.0,.80,plHi);diffuseColor.rgb=mix(vec3(dot(diffuseColor.rgb,vec3(.299,.587,.114))),diffuseColor.rgb,'+CFG.saturation.toFixed(2)+');';
  m.onBeforeCompile=sh=>{
@@ -219,7 +220,7 @@ function lumiere(m){
    Object.assign(sh.uniforms,PUNI);
    ['uLampMap','uLampP','uLampCol','uLampOn'].forEach(k=>{if(typeof LAMPU!=='undefined'&&LAMPU[k])sh.uniforms[k]=LAMPU[k]});
    sh.fragmentShader=sh.fragmentShader
-    .replace('#include <common>','#include <common>\nuniform sampler2D uLampMap;uniform vec4 uLampP;uniform vec3 uLampCol;uniform float uLampOn;uniform vec3 uPPos;uniform vec3 uPAmb;uniform float uPLift;uniform vec3 uPDir;uniform float uPNight;uniform float uPClair;')
+    .replace('#include <common>','#include <common>\nuniform sampler2D uLampMap;uniform vec4 uLampP;uniform vec3 uLampCol;uniform float uLampOn;uniform vec3 uPPos;uniform vec3 uPAmb;uniform float uPLift;uniform vec3 uPDir;uniform float uPNight;uniform float uPClair;uniform vec3 uPSunCol;uniform float uPNightF;')
     .replace('#include <map_fragment>','#include <map_fragment>\n'+(rouge?
      // habits : les pixels peu colorés (noir / gris) deviennent rouges ; la luminosité de la texture est gardée, donc plis et détails restent. Peau (colorée), blanc (t-shirt, yeux) et chaussures rouges ne bougent pas.
      'float rgL=dot(diffuseColor.rgb,vec3(.299,.587,.114));float rgS=(max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b)))/max(max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)),.04);'+
@@ -236,9 +237,19 @@ function lumiere(m){
      'float plW=1.0-.5*smoothstep(.3,.8,plL);'+ // les tons clairs (t-shirt) sont moins relevés : ils ne brûlent pas
      'totalEmissiveRadiance+=plB*uPAmb*(.6+.4*plH);'+
      'totalEmissiveRadiance+=plA*plC*pll*uLampOn*(.25+.75*plH)*.58*plW;'+ // lumière des lampadaires (même carte de lumière que le sol)
-     'totalEmissiveRadiance+=plB*uPLift*uPNight*(.15*(.4+.6*plH)+.85*plNL)*plW;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
+     'totalEmissiveRadiance+=plB*uPLift*uPNight*(.15*(.4+.6*plH)+.85*plNL)*plW;'+
+     // Subsurface Scattering (SSS) réaliste sur toute la peau fine (oreilles, nez, doigts, mains, cou, joues) : jour & nuit
+     'vec3 plV=normalize(vViewPosition);'+
+     'float plND=dot(plN,plD);'+
+     'float plBack=pow(clamp(dot(plV,-plD)*.5+.5,0.0,1.0),2.6);'+ // lumière qui traverse les zones fines (oreilles, doigts, nez)
+     'float plRim=pow(1.0-abs(dot(plN,plV)),1.6);'+ // bord fin de la silhouette
+     'float plWrap=smoothstep(-0.45,0.25,plND)*(1.0-smoothstep(0.05,0.75,plND));'+ // adoucissement de l\'ombre sur la peau
+     'float plSkinCol=smoothstep(0.02,0.12,plO.r-plO.b)*smoothstep(0.0,0.06,plO.r-plO.g)*(1.0-smoothstep(0.75,0.95,plL))*smoothstep(0.10,0.24,plL);'+
+     'float plSkin='+(estPeau?'max(0.75,plSkinCol)':'plSkinCol')+';'+
+     'vec3 plSSS=vec3(1.0,0.30,0.14)*plSkin*((plBack*plRim*0.55+plWrap*0.22)*uPSunCol*(0.45+0.55*(1.0-uPNightF))+pll*uLampOn*(plRim*0.28+0.10)*0.45);'+
+     'totalEmissiveRadiance+=plSSS;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
   }catch(e){warn('lumière',e)}};
- m.customProgramCacheKey=()=>'persoLum2'+(rouge?'R':'')+(clair.length>30?'C':'');
+ m.customProgramCacheKey=()=>'persoLum3'+(estPeau?'S':'')+(rouge?'R':'')+(clair.length>30?'C':'');
  m.needsUpdate=true}
 
 // ---------- matériau : garantit que le personnage réagit au soleil, à l'hémisphère et au ciel ----------
@@ -831,7 +842,11 @@ PERSO.update=function(P,dt){
   {const V=PUNI.uPAmb.value,l=(V.x+V.y+V.z)/3;V.set(l,l,l)} // lumière d'ambiance NEUTRE : le bleu du ciel de nuit ne teinte plus le personnage // couleur du ciel/soleil atténuée (soleil couchant orange = habit marron sinon)
   // niveau de nuit : calculé directement sur la force de la lumière du jeu (hémisphère + soleil/lune) : 0 en plein jour, 1 la nuit, progressif au coucher / à l'aube
   const E=hemi.intensity+.5*(sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0));PUNI.uPLift.value=1-THREE.MathUtils.smoothstep(E,.2,.55)}}catch(e){}
- try{PUNI.uPClair.value=CFG.habitsClair;PUNI.uPNight.value=CFG.nuitLum;if(typeof SUNDIR!=='undefined'&&SUNDIR)PUNI.uPDir.value.copy(SUNDIR)}catch(e){}
+ try{PUNI.uPClair.value=CFG.habitsClair;PUNI.uPNight.value=CFG.nuitLum;
+  if(typeof SUNDIR!=='undefined'&&SUNDIR)PUNI.uPDir.value.copy(SUNDIR);
+  if(typeof sun!=='undefined'&&sun){const si=Math.min(1.6,sun.intensity+(typeof sunFill!=='undefined'?sunFill.intensity:0));PUNI.uPSunCol.value.set(sun.color.r*si,sun.color.g*si,sun.color.b*si);}
+  PUNI.uPNightF.value=(typeof TOD!=='undefined'&&TOD.moon)?1:0;
+ }catch(e){}
  // recalage vertical : le point le plus bas des pieds touche le sol.
  // À l'arrêt : suivi immédiat. En marche / course : le corps ne « colle » plus au pied le plus bas à chaque image (les pieds quittent le sol à chaque foulée, ça faisait trembler tout le corps) :
  // on remonte vite si un pied s'enfonce dans le sol, mais on ne redescend que lentement, ce qui garde le rebond naturel de la course.

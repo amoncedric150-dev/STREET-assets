@@ -720,7 +720,29 @@ function canStandCity(x,z){if(MAP.free)return true;
   else{if(Math.abs(px)>EXT||Math.abs(pz)>EXT)return false;if(houseAt(px,pz,0))return false}}
  return true}
 function groundAt(x,z){return INTERIORS.api.active?INTERIORS.api.floorY:groundAtCity(x,z)}
-function groundAtCity(x,z){const k=cellAt(x,z);return k>=0?MAP.GH[k]:MAP.g}
+let _roadMeshes=null,_roadRc=new THREE.Raycaster(),_roadOrig=new THREE.Vector3(),_roadDown=new THREE.Vector3(0,-1,0),_gCacheX=1e9,_gCacheZ=1e9,_gCacheY=0,_gCacheMap=null;
+function getRoadMeshes(){
+ if(_roadMeshes&&_gCacheMap===MAP)return _roadMeshes;
+ _roadMeshes=[];_gCacheMap=MAP;
+ if(wrap){wrap.traverse(o=>{if(!o.isMesh)return;
+  const nm=o.name||'',ms=[].concat(o.material);
+  if(/^Object_(16|18)$/i.test(nm)||ms.some(m=>m&&/CityGen_Streets|CityGenside_walks/i.test(m.name||'')))_roadMeshes.push(o);
+ });}
+ return _roadMeshes;
+}
+function groundAtCity(x,z){
+ const k=cellAt(x,z),fallback=k>=0?MAP.GH[k]:MAP.g;
+ if(Math.hypot(x-_gCacheX,z-_gCacheZ)<0.03&&_gCacheMap===MAP)return _gCacheY;
+ const rm=getRoadMeshes();
+ if(rm.length){
+  _roadOrig.set(x,MAP.g+3.0,z);_roadRc.set(_roadOrig,_roadDown);_roadRc.far=6.0;
+  const hits=_roadRc.intersectObjects(rm,false);
+  let best=-1e9;
+  for(let i=0;i<hits.length;i++){const hy=hits[i].point.y;if(hy>=MAP.g-1.5&&hy<=MAP.g+2.5&&hy>best)best=hy;}
+  if(best>-1e8){_gCacheX=x;_gCacheZ=z;_gCacheY=best;return best;}
+ }
+ _gCacheX=x;_gCacheZ=z;_gCacheY=fallback;return fallback;
+}
 function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;const h=houseAt(x,z,0);return h?MAP.g+h.h:-1e9}
 
 // ===== Joueur + PNJ =====
@@ -729,11 +751,11 @@ const P={m:new THREE.Group(),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.
 // ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
 const P_SH=(()=>{
  const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,4,32,32,30);
- g.addColorStop(0,'rgba(0,0,0,0.85)');g.addColorStop(.55,'rgba(0,0,0,0.42)');g.addColorStop(1,'rgba(0,0,0,0)');
+ g.addColorStop(0,'rgba(0,0,0,0.92)');g.addColorStop(.5,'rgba(0,0,0,0.52)');g.addColorStop(1,'rgba(0,0,0,0)');
  x.fillStyle=g;x.fillRect(0,0,64,64);
  const tex=new THREE.CanvasTexture(c);
  const mat=new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
- const m=new THREE.Mesh(new THREE.PlaneGeometry(1.55,1.55),mat);m.rotation.x=-Math.PI/2;m.renderOrder=3;m.visible=false;m.userData.decal=true;m.userData.noCast=true;scene.add(m);
+ const m=new THREE.Mesh(new THREE.PlaneGeometry(1.7,1.7),mat);m.rotation.x=-Math.PI/2;m.renderOrder=3;m.visible=false;m.userData.decal=true;m.userData.noCast=true;scene.add(m);
  return m})();
 const CSH=(()=>{
  const CAP=64,mat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
@@ -743,7 +765,7 @@ const CSH=(()=>{
 function updateCharShadows(on){
  const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
  if(!on){A.forEach(m=>m.visible=false);P_SH.visible=false;if(window.PERSO&&PERSO.ombre)PERSO.ombre(false);return}
- const op=(TOD.moon?.54:.44)*TOD.dip;
+ const op=(TOD.moon?.58:.48)*TOD.dip;
  CSH.mat.opacity=op; // ombre légère active jour et nuit, indépendante du palier FPS
  const L=SHV,ly=Math.max(L.y,.38),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
  if(window.PERSO&&PERSO.ombre)PERSO.ombre(true,P.m.position.y,kx,kz,op);
