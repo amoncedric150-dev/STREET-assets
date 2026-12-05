@@ -45,6 +45,7 @@ const CFG={
  doigtsRepos:false,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.16,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.26,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)
+ reparerPeau:false,   // false = le personnage est utilisé EXACTEMENT comme il sort de Mixamo / Blender (aucune retouche des poids de peau) · true = anciennes « réparations » automatiques (elles déchiraient le tissu : tee-shirt, jean, chaussures)
  diagPieds:false,       // true : affiche UNE fois, quand le joueur est à l'arrêt, la hauteur de chaque pied au-dessus du goudron (mets false quand c'est réglé)
  pinPieds:true,        // true : à l'arrêt les pieds restent plantés au sol (ils ne glissent plus quand le corps joue l'animation) · false : désactivé
  habitsRouge:false,    // true : les habits passent au rouge en gardant leur texture (plis, relief) · false : couleurs d'origine
@@ -119,6 +120,9 @@ function creerTexReduite(){
    return tex}};
  return TexReduite}
 // Décodage du FBX : les textures passent par le chargeur ci-dessus ; pour une animation, aucune texture n'est chargée (inutile)
+// la texture contient-elle des pixels (semi-)transparents ? (test sur une petite copie, avant réduction)
+function aDeAlpha(t){try{const im=t&&t.image;if(!im||!im.width)return false;if(!(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap)))return false;
+ const cv=document.createElement('canvas');cv.width=cv.height=64;const cx=cv.getContext('2d',{willReadFrequently:true});cx.drawImage(im,0,0,64,64);const d=cx.getImageData(0,0,64,64).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]<200)n++;return n>8}catch(e){return false}}
 function parseFBX(loader,buf,u){
  const anim=Object.keys(CFG.anims).some(k=>CFG.anims[k].indexOf(u)>=0);
  const TL0=THREE.TextureLoader;let change=false;
@@ -245,11 +249,12 @@ function lumiere(m){
      'float plRim=pow(1.0-abs(dot(plN,plV)),1.6);'+ // bord fin de la silhouette
      'float plWrap=smoothstep(-0.45,0.25,plND)*(1.0-smoothstep(0.05,0.75,plND));'+ // adoucissement de l\'ombre sur la peau
      'float plSkinCol=smoothstep(0.02,0.12,plO.r-plO.b)*smoothstep(0.0,0.06,plO.r-plO.g)*(1.0-smoothstep(0.75,0.95,plL))*smoothstep(0.10,0.24,plL);'+
-     'float plSkin='+(estPeau?'max(0.75,plSkinCol)':'plSkinCol')+';'+
+     'float plSkin='+(estPeau?'max(0.75,plSkinCol)':'0.0')+';'+ // subsurface : UNIQUEMENT sur la peau (avant, jean / tee-shirt / chaussures de teinte chaude devenaient rouges)
+     
      'vec3 plSSS=vec3(1.0,0.30,0.14)*plSkin*((plBack*plRim*0.55+plWrap*0.22)*uPSunCol*(0.45+0.55*(1.0-uPNightF))+pll*uLampOn*(plRim*0.28+0.10)*0.45);'+
      'totalEmissiveRadiance+=plSSS;') // lumière naturelle de nuit : fond doux + côté tourné vers la lune, couleur quasi neutre
   }catch(e){warn('lumière',e)}};
- m.customProgramCacheKey=()=>'persoLum3'+(estPeau?'S':'')+(rouge?'R':'')+(clair.length>30?'C':'');
+ m.customProgramCacheKey=()=>'persoLum4'+(estPeau?'S':'')+(rouge?'R':'')+(clair.length>30?'C':'');
  m.needsUpdate=true}
 
 // ---------- matériau : garantit que le personnage réagit au soleil, à l'hémisphère et au ciel ----------
@@ -651,7 +656,7 @@ PERSO.startLoad=function(){
  if(typeof THREE==='undefined'||!mLoader){warn('Chargeur modèle absent');PERSO._fini();return PERSO.pret}
  charger(mLoader,CFG.modele).then(gltf=>{
   const root=gltf.scene||gltf;
-  let poidsRep=0;try{poidsRep=reparerPoids(root)}catch(e){warn('poids',e)}
+  let poidsRep=0;if(CFG.reparerPeau){try{poidsRep=reparerPoids(root)}catch(e){warn('poids',e)}}
   const holder=new THREE.Group();holder.name='PersoJoueur';holder.add(root);
 
   // redressement universel (debout +Y, regard vers +Z) quel que soit l'export FBX/GLB + mesure réelle sur les sommets skinnés
@@ -684,14 +689,20 @@ PERSO.startLoad=function(){
     const ms=[].concat(o.material);
     ms.forEach(m=>{
      if(!m)return;
-     eclairer(m);if(!/lash|hair|cil/i.test(m.name||'')){m.visible=true;m.transparent=false;m.depthWrite=true;m.alphaTest=0;m.opacity=1;m.alphaMap=null}
+     eclairer(m);{const aA=aDeAlpha(m.map)||!!m.alphaMap; // la texture a-t-elle de la transparence réelle (bords de tissu, cils, cheveux) ?
+      m.visible=true;m.transparent=false;m.depthWrite=true;m.opacity=1;
+      if(aA){m.alphaTest=.5;m.side=THREE.DoubleSide}else{m.alphaTest=0;m.alphaMap=null}
+      // vêtements vs peau : sans ça, la peau sous le jean / le tee-shirt « perce » (z-fighting) et donne des zones rouges / déchirées
+      const nmM=m.name||'';m.polygonOffset=true;
+      if(/shirt|jean|pant|shoe|cloth|jacket|sock|short|skirt|dress|cap|hat/i.test(nmM)){m.polygonOffsetFactor=-2;m.polygonOffsetUnits=-2}
+      else if(/skin|body|head|face|hand|arm|ear|peau|corps|tete/i.test(nmM)){m.polygonOffsetFactor=1;m.polygonOffsetUnits=1}}
      for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?CFG.texCouleur:tk==='normalMap'?CFG.texNormal:CFG.texAutres;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
      if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,/eye|oeil/i.test(m.name||'')?.25:CFG.rugosite);
      if(m.normalMap&&m.normalScale&&!m.userData.relief&&CFG.reliefHabits!==1){m.userData.relief=1;m.normalScale.multiplyScalar(CFG.reliefHabits)} // plis un peu plus marqués
      lumiere(m);
-     if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
+     if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=Math.max(m.alphaTest,.5);m.transparent=false;m.side=THREE.DoubleSide}
      m.needsUpdate=true})}
   });
   if(!bones.length)throw new Error('aucun os dans le modèle');
@@ -741,7 +752,7 @@ PERSO.startLoad=function(){
    .then(o=>{const t=performance.now();ajouter(k,o.animations&&o.animations[0],o);TM.os+=performance.now()-t})
    .catch(e=>warn('animation',k,e.message))),Promise.resolve())
    .then(()=>{let corr='';try{corr=' · os : '+PERSO.methode+verifierPose(root,holder,bones,mixer,PERSO.actions,RCS)}catch(e){warn('vérification pose',e)}
-   try{const t=performance.now();const np=reparerPointes(root,mixer,PERSO.actions);TM.pointes=performance.now()-t;if(np)poidsRep+=np;corr+=' · pointes réparées '+np}catch(e){warn('pointes',e)}
+   if(CFG.reparerPeau){try{const t=performance.now();const np=reparerPointes(root,mixer,PERSO.actions);TM.pointes=performance.now()-t;if(np)poidsRep+=np;corr+=' · pointes réparées '+np}catch(e){warn('pointes',e)}}
    montrer();
    {const t=performance.now();try{prechauffer(root)}catch(e){warn('préchauffage',e)}TM.chauffe=performance.now()-t} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
    PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+(poidsRep?' · '+poidsRep+' sommets de peau réparés':'')+tempsStats()+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')',30000)});
