@@ -21,8 +21,8 @@ const CFG={
  texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
  texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
- rugosite:.48,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
- envPerso:.18,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
+ rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
+ envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
  saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
  versionCache:'1',    // les fichiers du personnage (FBX) sont gardés sur l'iPhone après le 1er chargement : les fois suivantes, plus aucun téléchargement. Si tu REMPLACES un fichier sur R2 sans changer son nom, change ce chiffre ('2', '3'…) pour forcer un nouveau téléchargement
  prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
@@ -30,7 +30,7 @@ const CFG={
  echelle:1,            // agrandissement quand hauteur = 0 : 1 = taille d'origine · 1,7 = 70 % plus grand (à régler une fois les os bien placés)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
- contactSol:.008,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
+ contactSol:-.012,     // hauteur (m) du point le plus bas des chaussures au-dessus du goudron : 0,2 cm (avant : 1,5 cm, donc des pieds qui flottaient)
  rebond:1,            // 0 à 1 : montée/descente du corps en marche et en course, reprise du fichier d'animation (hanche). C'est ce qui garde le pied d'appui POSÉ sur le sol à la même hauteur qu'à l'Idle (sans ça, le corps restait à hauteur fixe et le pied d'appui flottait). 0 = désactivé · 1 = comme l'animation · 0,5 = moitié
  fondu:.25,            // durée du fondu marche ↔ course (secondes)
  idleDepart:1,          // secondes : à l'arrêt, l'Idle démarre déjà un peu avancé dans son animation (et non à son tout début) → pas de « redémarrage » visible ; mets 0 pour repartir du début, augmente pour avancer plus
@@ -38,10 +38,10 @@ const CFG={
  fonduIdle:.5,         // durée du fondu vers / depuis l'idle (secondes) : démarre dès que le joystick est lâché, en même temps que le freinage (très court)
  vitesseMarche:1.7,    // vitesse (m/s) à laquelle l'animation de marche paraît « normale »
  vitesseCourse:4.8,    // idem pour la course
- cadenceMarche:1.0,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
+ cadenceMarche:1.15,   // multiplicateur de la cadence des pas à la MARCHE (1 = comme avant · 1,15 = pas 15 % plus rapides). La marche paraissait lente et les pieds traînaient (le corps avançait plus vite que le pas) : plus haut = pas plus rapides · si les pieds partent vers l'arrière au contraire, baisse-le (1,05 ; 1)
  redresse:1,           // 0 à 1 : à quel point le buste est remis droit (1 = bien droit) en marche / arrêt
  redresseCourse:.35,   // idem en course (un léger penchement vers l'avant reste naturel quand on court)
- ombreReelle:true,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
+ ombreReelle:false,     // true : l'ombre au sol est la vraie silhouette du personnage (suit l'animation) · false : ancienne ombre capsule
  doigtsRepos:false,    // true : les doigts gardent la pose naturelle du modèle (évite les mains tordues) · false : doigts animés par le FBX
  ambiance:.16,        // part de la lumière du jeu (hémisphère + soleil) ajoutée en « remplissage » sur le personnage : 0 = aucune · plus haut = plus clair (suit le jour/la nuit)
  nuitLum:.26,         // force de la lumière « naturelle » ajoutée sur le personnage quand il fait nuit / soir (suit le cycle jour-nuit, rien en plein jour) : 0 = aucune · .45 = doux · 1 = fort (il devient grisâtre)

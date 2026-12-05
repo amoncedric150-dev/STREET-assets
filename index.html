@@ -83,10 +83,10 @@ const SUNDIR=new THREE.Vector3(Math.cos(_e)*Math.cos(_a),Math.sin(_e),Math.cos(_
 const sun=new THREE.DirectionalLight(0xfff0d8,SKY.sunI);sun.position.copy(SUNDIR).multiplyScalar(300);scene.add(sun,sun.target);
 const sunFill=new THREE.DirectionalLight(0xfff0d8,0);sunFill.position.copy(sun.position);sunFill.target=sun.target;scene.add(sunFill); // 2e lumière SANS ombre : elle porte la part du soleil qui n'est pas ombrée → l'ombre apparaît / disparaît en fondu au lieu de claquer
 let SHS=0,_ssI=-1,_ssB=0; // SHS = intensité des ombres (0 → 1)
-{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=IS_MOBILE?1024:2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
+{const sc=sun.shadow.camera;sc.left=sc.bottom=-90;sc.right=sc.top=90;sc.near=1;sc.far=700;const _ms=2048;sun.shadow.mapSize.set(_ms,_ms);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.4}
 let SHADOWS=!MODESUR&&!/sansombre/i.test(location.hash+location.search); // ombres actives le jour uniquement (désactivées la nuit)
-function applyShadows(){r.shadowMap.enabled=SHADOWS;sun.castShadow=SHADOWS;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=SHADOWS&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=SHADOWS;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
- ground.receiveShadow=SHADOWS;ground.material.needsUpdate=true}
+function applyShadows(){const mapOn=SHADOWS&&!IS_MOBILE;r.shadowMap.enabled=mapOn;sun.castShadow=mapOn;scene.traverse(o=>{if(o.isMesh&&o!==ground&&o!==skyDome&&o.parent!==FX){o.castShadow=mapOn&&!o.userData.decal&&!o.userData.noCast;o.receiveShadow=mapOn;if(o.material)[].concat(o.material).forEach(m=>m.needsUpdate=true)}});
+ ground.receiveShadow=mapOn;ground.material.needsUpdate=true}
 // ===== Cycle jour / nuit : 4 ciels (jour, coucher, crépuscule, nuit) + versions tournées de 180° pour l'aube et le lever =====
 const SKYS=[{bg:SKY_BG_DATA,env:SKY_ENV_DATA},{bg:SKY1_BG,env:SKY1_ENV},{bg:SKY2_BG,env:SKY2_ENV},{bg:SKY3_BG,env:SKY3_ENV},{bg:SKY4_BG,env:SKY4_ENV}];
 const DEG=Math.PI/180,KD=40,NK=6,CYC=KD*NK; // 6 étapes de 40 s = cycle complet de 4 minutes
@@ -727,6 +727,14 @@ function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;
 const P={m:new THREE.Group(),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.PERSO)PERSO.initPlayer(P);
 // (ombre ronde sous les personnages : supprimée)
 // ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
+const P_SH=(()=>{
+ const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,4,32,32,30);
+ g.addColorStop(0,'rgba(0,0,0,0.85)');g.addColorStop(.55,'rgba(0,0,0,0.42)');g.addColorStop(1,'rgba(0,0,0,0)');
+ x.fillStyle=g;x.fillRect(0,0,64,64);
+ const tex=new THREE.CanvasTexture(c);
+ const mat=new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
+ const m=new THREE.Mesh(new THREE.PlaneGeometry(1.55,1.55),mat);m.rotation.x=-Math.PI/2;m.renderOrder=3;m.visible=false;m.userData.decal=true;m.userData.noCast=true;scene.add(m);
+ return m})();
 const CSH=(()=>{
  const CAP=64,mat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
   stencilWrite:true,stencilRef:1,stencilFunc:THREE.NotEqualStencilFunc,stencilZPass:THREE.ReplaceStencilOp}); // pochoir : un pixel n'est assombri qu'une fois (pas de recouvrement bras/corps)
@@ -734,10 +742,16 @@ const CSH=(()=>{
  return{mat,torso:mk(G.torso,CAP),head:mk(G.head,CAP),leg:mk(G.leg,CAP*2),arm:mk(G.arm,CAP*2),cap:CAP,S:new THREE.Matrix4(),M:new THREE.Matrix4()}})();
 function updateCharShadows(on){
  const A=[CSH.torso,CSH.head,CSH.leg,CSH.arm];
- if(!on){A.forEach(m=>m.visible=false);if(window.PERSO&&PERSO.ombre)PERSO.ombre(false);return}
- CSH.mat.opacity=(TOD.moon?.46:.32)*SHS*TOD.dip; // l'ombre des personnages suit le même fondu que la lumière (soleil→lune) ; un peu plus foncée la nuit pour rester bien visible sur un sol sombre
- const L=SHV,ly=Math.max(L.y,.32),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
- if(window.PERSO&&PERSO.ombre)PERSO.ombre(true,P.m.position.y,kx,kz,CSH.mat.opacity); // vraie silhouette du joueur (remplace la capsule)
+ if(!on){A.forEach(m=>m.visible=false);P_SH.visible=false;if(window.PERSO&&PERSO.ombre)PERSO.ombre(false);return}
+ const op=(TOD.moon?.54:.44)*TOD.dip;
+ CSH.mat.opacity=op; // ombre légère active jour et nuit, indépendante du palier FPS
+ const L=SHV,ly=Math.max(L.y,.38),kx=L.x/ly,kz=L.z/ly,S=CSH.S,M=CSH.M;let nh=0,nl=0;
+ if(window.PERSO&&PERSO.ombre)PERSO.ombre(true,P.m.position.y,kx,kz,op);
+ if(!(window.PERSO&&PERSO.ombreOk)){
+  P_SH.visible=true;P_SH.material.opacity=op;
+  const ox=-kx*.28,oz=-kz*.28,ang=Math.atan2(kx,kz),stretch=1+Math.min(.65,Math.hypot(kx,kz)*.35);
+  P_SH.position.set(P.x+ox,P.y+.03,P.z+oz);P_SH.rotation.set(-Math.PI/2,0,-ang);P_SH.scale.set(1,stretch,1);
+ }else{P_SH.visible=false}
  const put=h=>{if(nh>=CSH.cap)return;h.updateMatrixWorld(true);const g=h.position.y,u=h.userData;
   S.set(1,-kx,0,kx*g, 0,0,0,g+.03, 0,-kz,1,kz*g, 0,0,0,1); // projection oblique sur le plan du sol (y = pieds du personnage)
   const c=h.children;CSH.torso.setMatrixAt(nh,M.multiplyMatrices(S,c[0].matrixWorld));CSH.head.setMatrixAt(nh,M.multiplyMatrices(S,c[1].matrixWorld));
@@ -793,7 +807,7 @@ const cEnd=e=>{ptrs.delete(e.pointerId);pd=0};el.addEventListener('pointerup',cE
 document.addEventListener('gesturestart',e=>e.preventDefault());
 // ===== Inspecteur d'objets (toucher un objet : nom, matériau, taille ; masquer pour tester) =====
 const rc=new THREE.Raycaster(),ndc=new THREE.Vector2(),$=id=>document.getElementById(id);
-const INSPECT_UI=true; // true = outil clic pour inspecter et copier le nom des objets (route, trottoir...)
+const INSPECT_UI=true; // true = petit inspecteur pour cliquer sur le sol et voir son nom
 let inspOn=false,sel=null,hid=[],hidLog=[],tap=null,rbT=0;
 const ip=$('insp'),ii=$('ii'),it=$('it');
 const visChain=o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true};
@@ -2009,7 +2023,7 @@ perfApply();
 const SHC={dir:new THREE.Vector3(0,1,0),cx:1e9,cz:1e9,last:-99,dirty:true,map:null};
 // ombre du monde = carte MISE EN CACHE : refaite seulement (a) quand le soleil a tourné de plus de 2,5° (b) quand le joueur sort de la zone centrale (c) à l'allumage / changement de ville (d) par sécurité toutes les 8 s
 function sunSplit(dt){ // répartit le soleil entre « avec ombre » (sun) et « sans ombre » (sunFill) selon SHS ; SHS monte/descend en ~4 s au lever / coucher / nuit
- const tgt=SHADOWS?1:0; // ombres actives jour et nuit (carte d'ombre mise en cache + silhouette légère)
+ const tgt=(SHADOWS&&!TOD.moon&&!(IS_MOBILE&&PERF.lvl>=5))?1:0; // ombres actives le jour uniquement, désactivées la nuit ou au palier 5
  SHS+=(tgt-SHS)*Math.min(1,dt*.7);if(Math.abs(tgt-SHS)<.01)SHS=tgt;
  const I=sun.intensity===_ssI?_ssB:sun.intensity; // intensité d'origine (applyTOD la réécrit à chaque image)
  _ssB=I;sun.intensity=_ssI=I*SHS;sunFill.intensity=I*(1-SHS);sunFill.color.copy(sun.color);sunFill.position.copy(sun.position)}
@@ -2062,6 +2076,6 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
  INTERIORS.api.light(sun,hemi);sunSplit(dt);
  {_fpsN++;if(now-_fpsT>=.5){const f=_fpsN/(now-_fpsT);_fpsN=0;_fpsT=now;if(_fpsEl)_fpsEl.textContent=Math.round(f)+' i/s · palier '+PERF.lvl+(DIAG?' · pic '+Math.round(_mF*1000)+'ms (perso '+Math.round(_mP)+' · ville '+Math.round(_mC)+' · rendu '+Math.round(_mR)+(_mS?' · ombre recalculée':'')+')':'');_mF=_mP=_mC=_mR=_mS=0}}const shWant=SHADOWS&&!TOD.moon&&!(IS_MOBILE&&PERF.lvl>=5)&&SHS>.01; // ombres le jour uniquement (coupées au palier 5 si FPS < 18)
  if(shWant!==_shOn){_shOn=shWant;const sc=sun.shadow.camera;sc.near=shWant?1:699.5;sc.updateProjectionMatrix();_shF=1;_shFlush=3;SHC.dirty=true} // sans changer les shaders : hors de la plage de profondeur, la carte d'ombre est vide (= aucune ombre)
- const _c0=_pn();tlTick(now);tileCull();bldLodStep();shAdapt();const _sr=shadowRefresh(shWant,now);r.shadowMap.needsUpdate=_sr;updateCharShadows(shWant&&MAP&&!INTERIORS.api.active);if(DIAG){_mC=Math.max(_mC,_pn()-_c0);if(_sr)_mS=1}
+ const _c0=_pn();tlTick(now);tileCull();bldLodStep();shAdapt();const _sr=shadowRefresh(shWant,now);r.shadowMap.needsUpdate=_sr;updateCharShadows(SHADOWS&&MAP&&!INTERIORS.api.active);if(DIAG){_mC=Math.max(_mC,_pn()-_c0);if(_sr)_mS=1}
  LINE_PX.value=2*Math.tan(cam.fov*Math.PI/360)/r.domElement.height;const _r0=_pn();try{r.render(scene,cam);if(DIAG)_mR=Math.max(_mR,_pn()-_r0)}catch(e){if(!restoreTrees(e)){msg.style.opacity=1;msg.textContent='Erreur de rendu : '+(e&&e.message)}}})();
 </script></body></html>
