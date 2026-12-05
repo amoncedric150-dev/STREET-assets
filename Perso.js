@@ -21,6 +21,10 @@ const CFG={
  texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
  texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
+ rugosite:.85,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
+ envPerso:.12,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
+ saturation:1.14,      // 1 = couleurs d'origine · 1,14 = peau et habits un peu plus vivants (moins fades)
+ prechargement:true,   // true : le modèle et les animations se TÉLÉCHARGENT pendant que la ville se télécharge (gain de temps) ; le décodage, lui, attend la fin de la ville (mémoire de l'iPhone) · false = comme avant
  hauteur:3.1,          // taille du joueur en mètres (le modèle est mis à l'échelle tout seul)
  seuilMarche:.3,       // en dessous de cette vitesse : idle
  seuilCourse:2.7,      // à partir de cette vitesse : course (avant 3.6 : la marche était accélérée à fond avant de passer en course)
@@ -66,6 +70,23 @@ function getGLTF(){
  return gltfLoader;
 }
 
+// Préchargement : les octets des FBX (modèle + animations) arrivent pendant le téléchargement de la ville ; ils ne sont décodés qu'ensuite
+const PREF=new Map();
+function precharger(){
+ if(!CFG.prechargement||typeof fetch==='undefined')return;
+ const L=[CFG.modele[0]];Object.keys(CFG.anims).forEach(k=>L.push(CFG.anims[k][0]));
+ L.forEach(u=>{if(!u||!/^https?:/i.test(u)||PREF.has(u))return;
+  try{PREF.set(u,fetch(u).then(r=>{if(!r.ok)throw new Error('http '+r.status);return r.arrayBuffer()}).catch(e=>{warn('préchargement',u,e.message||e);return null}))}catch(e){}})}
+function chargerUrl(loader,u,ok,ko){
+ const p=PREF.get(u);
+ if(!p||!(THREE.FBXLoader&&loader instanceof THREE.FBXLoader))return loader.load(u,ok,undefined,ko);
+ PREF.delete(u); // les octets sont libérés dès qu'ils sont décodés
+ p.then(buf=>{
+  if(!buf)return loader.load(u,ok,undefined,ko);
+  let o;try{o=loader.parse(buf,THREE.LoaderUtils.extractUrlBase(u))}catch(e){warn('décodage',u,e);return loader.load(u,ok,undefined,ko)}
+  ok(o)})}
+try{precharger()}catch(e){}
+
 // Essaie chaque combinaison dossier + fichier jusqu'à ce qu'une marche
 function essayer(loader,noms,onok,onfail){
  const bases=[(typeof R2!=='undefined'?R2:''),''];
@@ -74,7 +95,7 @@ function essayer(loader,noms,onok,onfail){
  (function next(){
   const u=uniq.shift();
   if(!u)return onfail();
-  loader.load(u,o=>{log('chargé',u);onok(o,u)},undefined,()=>next())
+  chargerUrl(loader,u,o=>{log('chargé',u);onok(o,u)},()=>next())
  })();
 }
 const charger=(loader,noms)=>new Promise((ok,ko)=>essayer(loader,noms,ok,()=>ko(new Error('introuvable : '+noms.join(' / ')))));
@@ -129,6 +150,16 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
 }
 
 
+// Mixamo -> Mixamo (même squelette, mêmes noms d'os) : les rotations du fichier d'animation sont posées TELLES QUELLES sur les os du personnage, sans aucun calcul de repère (c'est ce calcul qui pliait le corps)
+function retargetDirect(clip,bones,nom){
+ const parNom=new Map();bones.forEach(b=>parNom.set(cle(b.name),b));
+ const tracks=[];
+ clip.tracks.forEach(t=>{const i=t.name.indexOf('.');if(i<0||t.name.slice(i+1)!=='quaternion')return;
+  const k=cle(t.name.slice(0,i)),bone=parNom.get(k);
+  if(!bone||(CFG.doigtsRepos&&/(thumb|index|middle|ring|pinky)\d/i.test(k)))return;
+  const nt=t.clone();nt.name=bone.name+'.quaternion';tracks.push(nt)});
+ return new THREE.AnimationClip(nom,clip.duration,tracks)}
+
 // ---------- lumière : le personnage reçoit la même « carte de lumière » des lampadaires que le sol ----------
 // (le patch du jeu ne lit que les surfaces tournées vers le haut : un personnage debout restait donc noir la nuit)
 const PUNI={uPPos:{value:new THREE.Vector3()},uPAmb:{value:new THREE.Vector3(.035,.04,.055)},uPLift:{value:0},uPDir:{value:new THREE.Vector3(.3,.8,.5).normalize()},uPNight:{value:1},uPClair:{value:CFG.habitsClair}};
@@ -137,7 +168,7 @@ function lumiere(m){
 
  const rouge=CFG.habitsRouge&&!/hair|lash|brow|eye|teeth|tongue|cil|cheveux|dent|langue/i.test(m.name||''); // yeux, dents, cheveux : jamais teintés
  // éclaircissement des tons très sombres : un habit noir (albédo ~0) × lumière du soleil = noir pur, sans plis. On remonte la couleur de base des pixels quasi noirs (en gardant leurs variations, donc les plis de la texture), puis c'est la vraie lumière du jeu qui les révèle avec le relief. Yeux, dents, cils : jamais touchés.
- const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));float plHi=smoothstep(.50,.92,dot(diffuseColor.rgb,vec3(.299,.587,.114)));diffuseColor.rgb*=mix(1.0,.80,plHi);';
+ const clair=/eye|teeth|tongue|lash|brow|oeil|dent|langue|cil/i.test(m.name||'')?'vec3 plO=diffuseColor.rgb;':'vec3 plO=diffuseColor.rgb;float plLo=dot(plO,vec3(.299,.587,.114));diffuseColor.rgb=mix(plO,pow(max(plO,vec3(.0001)),vec3(.62)),uPClair*(1.0-smoothstep(.025,.10,plLo)));float plHi=smoothstep(.50,.92,dot(diffuseColor.rgb,vec3(.299,.587,.114)));diffuseColor.rgb*=mix(1.0,.80,plHi);diffuseColor.rgb=mix(vec3(dot(diffuseColor.rgb,vec3(.299,.587,.114))),diffuseColor.rgb,'+CFG.saturation.toFixed(2)+');';
  m.onBeforeCompile=sh=>{
   try{
    Object.assign(sh.uniforms,PUNI);
@@ -177,7 +208,7 @@ function eclairer(m){
  if(m.emissive)m.emissive.setRGB(0,0,0);m.emissiveMap=null;if(m.emissiveIntensity!==undefined)m.emissiveIntensity=0;
  m.aoMap=null;m.lightMap=null;m.flatShading=false;
  if(m.color&&m.map&&(m.color.r+m.color.g+m.color.b)/3<.3)m.color.setRGB(1,1,1); // teinte quasi noire × texture = noir
- if(m.envMapIntensity!==undefined)m.envMapIntensity=.35}
+ if(m.envMapIntensity!==undefined)m.envMapIntensity=CFG.envPerso}
 
 // ---------- pieds au sol : on suit les VRAIS sommets de la peau des pieds (pas seulement les os) ----------
 function installerSol(root){
@@ -425,6 +456,30 @@ function capaciteBas(L){
  const l=_ja.distanceTo(_jb)+_jb.distanceTo(_jc)-.002,dx=_jc.x-_ja.x,dy=_jc.y-_ja.y,dz=_jc.z-_ja.z,n2=dx*dx+dy*dy+dz*dz;
  return dy+Math.sqrt(Math.max(0,dy*dy-n2+l*l))}
 
+// ---------- vérification de la pose : le personnage doit être DEBOUT et de face avec l'Idle, sinon on corrige tout seul ----------
+function verifierPose(root,holder,bones,mixer,actions,RCS){
+ const par=n=>bones.find(b=>cle(b.name).toLowerCase()===n);
+ const hips=par('hips'),top=par('neck')||par('head'),lf=par('leftfoot'),lt=par('lefttoebase');
+ const A=actions.idle||Object.values(actions)[0];if(!hips||!top||!A)return '';
+ Object.values(actions).forEach(a=>a.setEffectiveWeight(a===A?1:0));A.time=Math.min(CFG.idleDepart,A.getClip().duration*.5);
+ const up=new THREE.Vector3(0,1,0),wp=new THREE.Vector3(),wq=new THREE.Vector3();
+ const mesure=()=>{mixer.update(0);holder.updateMatrixWorld(true);hips.getWorldPosition(wp);top.getWorldPosition(wq);return wq.clone().sub(wp).normalize()};
+ const appliquer=C=>{ // tourne tout le corps de C (repère du conteneur) en modifiant la hanche de chaque clip
+  const Pw=new THREE.Quaternion();hips.parent.getWorldQuaternion(Pw);
+  const M=Pw.clone().invert().multiply(C).multiply(Pw),q=new THREE.Quaternion();
+  Object.values(RCS).forEach(c=>{const t=c.tracks.find(t=>t.name===hips.name+'.quaternion');if(!t)return;const v=t.values;
+   for(let j=0;j<v.length;j+=4){q.set(v[j],v[j+1],v[j+2],v[j+3]);q.premultiply(M).normalize();v[j]=q.x;v[j+1]=q.y;v[j+2]=q.z;v[j+3]=q.w}})};
+ let note='',d=mesure();
+ if(d.y<.85){appliquer(new THREE.Quaternion().setFromUnitVectors(d,up));d=mesure();note=' · pose redressée (était couchée)'}
+ if(lf&&lt){const a=new THREE.Vector3(),b=new THREE.Vector3();lf.getWorldPosition(a);lt.getWorldPosition(b);b.sub(a);b.y=0;
+  if(b.lengthSq()>1e-8){const ang=Math.atan2(b.x,b.z);if(Math.abs(ang)>1.0){appliquer(new THREE.Quaternion().setFromAxisAngle(up,-ang));mesure();note+=' · orienté vers l’avant'}}}
+ Object.values(actions).forEach(a=>a.setEffectiveWeight(0));
+ return note}
+function prechauffer(root){
+ try{if(typeof r!=='undefined'&&r&&r.initTexture)root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;['map','normalMap','roughnessMap'].forEach(k=>{if(m[k])try{r.initTexture(m[k])}catch(e){}})})})}catch(e){}
+ try{if(typeof r!=='undefined'&&typeof scene!=='undefined'&&typeof cam!=='undefined')r.compile(scene,cam)}catch(e){}}
+function triangles(root){let n=0;root.traverse(o=>{if(o.isMesh&&o.geometry){const g=o.geometry;n+=g.index?g.index.count/3:(g.attributes.position?g.attributes.position.count/3:0)}});return Math.round(n/1000)+' k'}
+
 // ---------- joueur ----------
 const PERSO={cfg:CFG,_dn:0,ready:false,mixer:null,actions:{},cur:null,model:null,skel:null};
 PERSO.pret=new Promise(ok=>{PERSO._fini=ok}); // se résout quand le personnage est prêt (ou a échoué) : l'écran de chargement du jeu l'attend, pour que le personnage apparaisse AVEC la ville
@@ -478,7 +533,7 @@ PERSO.startLoad=function(){
      for(const tk of['map','normalMap','roughnessMap','metalnessMap','aoMap']){const tx=m[tk];if(!tx||!tx.image)continue;const im=tx.image,mx=tk==='map'?CFG.texCouleur:tk==='normalMap'?CFG.texNormal:CFG.texAutres;if(im.width&&im.height&&Math.max(im.width,im.height)>mx&&(im instanceof HTMLImageElement||im instanceof HTMLCanvasElement||(typeof ImageBitmap!=='undefined'&&im instanceof ImageBitmap))){try{const sc=mx/Math.max(im.width,im.height),w=Math.max(1,Math.round(im.width*sc)),h=Math.max(1,Math.round(im.height*sc)),cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(im,0,0,w,h);tx.image=cv;if(im.close)try{im.close()}catch(_){}tx.needsUpdate=true}catch(_){}}tx.anisotropy=tk==='map'?2:1}
      if(!CFG.normalMap&&m.normalMap){m.normalMap=null}
      if(m.metalness!==undefined){m.metalness=Math.min(m.metalness,.1);m.metalnessMap=null} // un métal sans reflet = noir : c'était la cause des vêtements tout noirs
-     if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,.55);
+     if(m.roughness!==undefined)m.roughness=Math.max(m.roughness,/eye|oeil/i.test(m.name||'')?.25:CFG.rugosite);
      if(m.normalMap&&m.normalScale&&!m.userData.relief&&CFG.reliefHabits!==1){m.userData.relief=1;m.normalScale.multiplyScalar(CFG.reliefHabits)} // plis un peu plus marqués
      lumiere(m);
      if(/lash|hair|cil/i.test(m.name||'')){m.alphaTest=.5;m.transparent=false;m.side=THREE.DoubleSide}
@@ -491,19 +546,32 @@ PERSO.startLoad=function(){
    PERSO.os=(sp&&tp&&sp.parent)?{spine:sp,top:tp,fl:par('leftfoot'),fr:par('rightfoot')}:null;if(!PERSO.os)warn('os du buste introuvables : redressement désactivé')}
   let ombreOk=false;if(CFG.ombreReelle){try{ombreOk=creerOmbre(root)}catch(e){warn('ombre réelle',e)}}
   {const hb=bones.find(b=>cle(b.name).toLowerCase()==='hips');if(hb){const hv=new THREE.Vector3();hb.getWorldPosition(hv);PERSO.hipsH=hv.y}}
-  const REST=relever(root,bones); // pose de repos figée AVANT que le moindre clip ne joue
+  PERSO.methode=null;
+  const mesurePose=()=>{holder.updateMatrixWorld(true);const g=n=>bones.find(b=>cle(b.name).toLowerCase()===n);const hp=g('hips'),nk=g('neck')||g('head'),lf=g('leftfoot'),rf=g('rightfoot');if(!hp||!nk||!lf||!rf)return null;
+   const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),d=new THREE.Vector3();hp.getWorldPosition(a);nk.getWorldPosition(b);lf.getWorldPosition(c);rf.getWorldPosition(d);
+   return{h:b.y-Math.min(c.y,d.y),u:b.clone().sub(a).normalize().y}}; // h = hauteur cou ↔ pieds · u = verticalité du buste (1 = droit)
+  const H0=(mesurePose()||{}).h; // hauteur du personnage debout, mesurée AVANT toute animation
+  const REST=relever(holder,bones); // pose de repos figée AVANT que le moindre clip ne joue · mesurée dans le repère du conteneur (redressement inclus) : avant, le redressement était annulé et le personnage pouvait finir couché
 
   // animations (FBX)
   const fbx=THREE.FBXLoader?new THREE.FBXLoader():null;
   if(!fbx)throw new Error('FBXLoader absent');
-  const noms=Object.keys(CFG.anims);
+  const noms=Object.keys(CFG.anims);const RCS={};
   const mixer=new THREE.AnimationMixer(root);
   const ajouter=(k,clip,src)=>{if(!clip)return;
-   const rc=retarget(clip,bones,k,src,root,REST);
+   let rc;
+   if(!PERSO.methode){ // choix AUTOMATIQUE sur l'Idle : on essaie la pose directe, puis le calcul de repère ; on garde celle où le personnage est debout et à sa hauteur normale
+    const essai=c=>{const a=mixer.clipAction(c);a.play();a.setEffectiveWeight(1);a.time=Math.min(CFG.idleDepart,clip.duration*.5);mixer.update(0);const m=mesurePose();a.stop();mixer.uncacheAction(c);return m};
+    let best=null;
+    for(const [nm,f] of [['direct',()=>retargetDirect(clip,bones,k)],['formule',()=>retarget(clip,bones,k,src,root,REST)]]){
+     let c,sc=0;try{c=f();const m=essai(c);sc=(m&&H0)?(m.u>.85?m.h/H0:0):0}catch(e){warn('essai',nm,e);continue}
+     if(!best||sc>best.sc)best={nm,c,sc};if(sc>.8)break}
+    PERSO.methode=best?best.nm:'formule';rc=best?best.c:retarget(clip,bones,k,src,root,REST);log('méthode d\'animation',PERSO.methode,best&&best.sc.toFixed(2))}
+   else rc=PERSO.methode==='direct'?retargetDirect(clip,bones,k):retarget(clip,bones,k,src,root,REST);
    if(k==='walk'||k==='run'){try{let m=vitesseRacine(clip,src,PERSO.hipsH);if(!m)m=mesurerVitesse(rc,root,holder,bones);if(m){PERSO.vAnim=PERSO.vAnim||{};PERSO.vAnim[k]=m;log('vitesse réelle',k,m.toFixed(2),'m/s')}}catch(e){warn('mesure vitesse',e)}}
    if(k==='walk'||k==='run'){try{PERSO.bob=PERSO.bob||{};PERSO.bob[k]=courbeRebond(clip,src,PERSO.hipsH);log('rebond',k,PERSO.bob[k]?(PERSO.bob[k].pp*100).toFixed(1)+' cm':'aucun')}catch(e){warn('rebond',e)}}
    if(k==='walk'||k==='run'){try{PERSO.cont=PERSO.cont||{};PERSO.cont[k]=phasesContact(rc,root,holder,bones)}catch(e){warn('appuis de pied',e)}}
-   const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(0);PERSO.actions[k]=a};
+   RCS[k]=rc;const a=mixer.clipAction(rc);a.enabled=true;a.setLoop(THREE.LoopRepeat,Infinity);a.play();a.setEffectiveWeight(0);PERSO.actions[k]=a};
   // le personnage apparaît DÈS que l'animation « idle » est prête ; marche et course s'ajoutent ensuite sans bloquer
   const montrer=()=>{
    if(PERSO.ready||!Object.keys(PERSO.actions).length)return;
@@ -517,7 +585,10 @@ PERSO.startLoad=function(){
   return noms.reduce((p,k)=>p.then(()=>charger(fbx,CFG.anims[k])
    .then(o=>{ajouter(k,o.animations&&o.animations[0],o)})
    .catch(e=>warn('animation',k,e.message))),Promise.resolve())
-   .then(()=>{montrer();PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations'+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
+   .then(()=>{let corr='';try{corr=' · os : '+PERSO.methode+verifierPose(root,holder,bones,mixer,PERSO.actions,RCS)}catch(e){warn('vérification pose',e)}
+   montrer();
+   try{prechauffer(root)}catch(e){warn('préchauffage',e)} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
+   PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')')});
  }).catch(e=>{PERSO._fini();warn('échec',e);try{P.m.traverse(o=>{if(o!==P.m&&o.isMesh&&!(PERSO.holder&&PERSO.holder.getObjectById(o.id)))o.visible=true})}catch(_){} // secours : si le GLB échoue, on remet la capsule pour ne pas avoir de joueur invisible
  status('Personnage : '+e.message+' (bonhomme d’origine conservé)',20000)});
  return PERSO.pret; // l'écran de chargement du jeu attend cette promesse : le personnage est prêt (modèle + Idle + Marche + Course) AVANT que la scène s'affiche
