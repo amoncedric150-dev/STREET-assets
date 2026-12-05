@@ -540,6 +540,43 @@ function reparerPoids(root){
    if(fix){si.needsUpdate=true;sw.needsUpdate=true;n+=fix}}catch(e){warn('chaussures',e)}});
  return n}
 
+// ---------- pointes étirées : détection par le MOUVEMENT ----------
+// On fait jouer des poses de marche / course, on calcule où chaque sommet de peau va réellement, et on le compare à ses voisins (triangles) : un sommet qui part à des dizaines de cm
+// de ses voisins est une « pointe » (poids de peau faux). Il reprend alors les os de son voisin sain le plus proche. Marche quelle que soit la cause et quel que soit le maillage.
+function reparerPointes(root,mixer,actions){
+ const meshes=[];root.traverse(o=>{if(o.isSkinnedMesh&&o.geometry&&o.geometry.index&&o.skeleton&&(o.applyBoneTransform||o.boneTransform)&&o.geometry.attributes.skinIndex)meshes.push(o)});
+ if(!meshes.length)return 0;
+ const bb=new THREE.Box3(),tmp=new THREE.Box3();
+ meshes.forEach(m=>{m.geometry.computeBoundingBox();tmp.copy(m.geometry.boundingBox);bb.union(tmp)});
+ const sz=bb.getSize(new THREE.Vector3()),Hl=Math.max(sz.x,sz.y,sz.z),seuil=.05*Hl; // seuil : 5 % de la hauteur du corps (≈ 9 cm)
+ // voisins de chaque sommet (triangles)
+ const info=meshes.map(m=>{const idx=m.geometry.index.array,N=m.geometry.attributes.position.count,deg=new Uint32Array(N+1);
+  for(let t=0;t<idx.length;t++)deg[idx[t]+1]+=2;for(let i=0;i<N;i++)deg[i+1]+=deg[i];
+  const nb=new Uint32Array(deg[N]),pos=deg.slice(0,N);
+  for(let t=0;t+2<idx.length;t+=3){const a=idx[t],b=idx[t+1],c=idx[t+2];nb[pos[a]++]=b;nb[pos[a]++]=c;nb[pos[b]++]=a;nb[pos[b]++]=c;nb[pos[c]++]=a;nb[pos[c]++]=b}
+  return{m,N,deg,nb,bad:new Uint8Array(N),d:new Float32Array(N*3)}});
+ const v=new THREE.Vector3(),poses=[['idle',.2],['walk',.12],['walk',.37],['walk',.62],['walk',.87],['run',.12],['run',.37],['run',.62],['run',.87]];
+ const noms=Object.keys(actions);
+ poses.forEach(([k,f])=>{const A=actions[k];if(!A)return;
+  noms.forEach(n=>actions[n].setEffectiveWeight(n===k?1:0));A.time=A.getClip().duration*f;mixer.update(0);root.updateMatrixWorld(true);
+  info.forEach(I=>{const pa=I.m.geometry.attributes.position,fn=I.m.applyBoneTransform?'applyBoneTransform':'boneTransform';
+   for(let i=0;i<I.N;i++){v.fromBufferAttribute(pa,i);const x=v.x,y=v.y,z=v.z;I.m[fn](i,v);I.d[i*3]=v.x-x;I.d[i*3+1]=v.y-y;I.d[i*3+2]=v.z-z}
+   for(let i=0;i<I.N;i++){const a=I.deg[i],b=I.deg[i+1];if(b<=a)continue;let sx=0,sy=0,sz2=0;for(let q=a;q<b;q++){const j=I.nb[q]*3;sx+=I.d[j];sy+=I.d[j+1];sz2+=I.d[j+2]}
+    const n=b-a,dx=I.d[i*3]-sx/n,dy=I.d[i*3+1]-sy/n,dz=I.d[i*3+2]-sz2/n;
+    if(dx*dx+dy*dy+dz*dz>seuil*seuil)I.bad[i]=1}})});
+ noms.forEach(n=>actions[n].setEffectiveWeight(0));
+ // réparation : le sommet reprend la peau du voisin sain le plus proche (plusieurs passes si la pointe fait plusieurs sommets)
+ let total=0;
+ info.forEach(I=>{const g=I.m.geometry,pa=g.attributes.position,si=g.attributes.skinIndex,sw=g.attributes.skinWeight,w=new THREE.Vector3();let ch=false;
+  for(let pass=0;pass<4;pass++){let fait=0;const aFaire=[];
+   for(let i=0;i<I.N;i++)if(I.bad[i]){let best=-1,bd=1e30;v.fromBufferAttribute(pa,i);
+    for(let q=I.deg[i];q<I.deg[i+1];q++){const j=I.nb[q];if(I.bad[j])continue;w.fromBufferAttribute(pa,j);const dd=v.distanceToSquared(w);if(dd<bd){bd=dd;best=j}}
+    if(best>=0)aFaire.push([i,best])}
+   aFaire.forEach(([i,j])=>{si.setXYZW(i,si.getX(j),si.getY(j),si.getZ(j),si.getW(j));sw.setXYZW(i,sw.getX(j),sw.getY(j),sw.getZ(j),sw.getW(j));I.bad[i]=0;fait++;total++;ch=true});
+   if(!fait)break}
+  if(ch){si.needsUpdate=true;sw.needsUpdate=true}});
+ return total}
+
 // ---------- vérification de la pose : le personnage doit être DEBOUT et de face avec l'Idle, sinon on corrige tout seul ----------
 function verifierPose(root,holder,bones,mixer,actions,RCS){
  const par=n=>bones.find(b=>cle(b.name).toLowerCase()===n);
@@ -563,7 +600,7 @@ function prechauffer(root){
  try{if(typeof r!=='undefined'&&r&&r.initTexture)root.traverse(o=>{if(!o.isMesh)return;[].concat(o.material).forEach(m=>{if(!m)return;['map','normalMap','roughnessMap'].forEach(k=>{if(m[k])try{r.initTexture(m[k])}catch(e){}})})})}catch(e){}
  try{if(typeof r!=='undefined'&&typeof scene!=='undefined'&&typeof cam!=='undefined')r.compile(scene,cam)}catch(e){}}
 function tempsStats(){let n=0;Object.keys(PREFN).forEach(k=>n+=PREFN[k].n);const f=x=>(x/1000).toFixed(1)+' s';
- return ' · ⏱ attente fichiers '+f(TM.octets)+' ('+(n/1048576).toFixed(0)+' Mo'+(PERSO_CACHE?', depuis la mémoire de l’iPhone':'')+') · décodage '+f(TM.decodage)+' · os '+f(TM.os)+' · préchauffage '+f(TM.chauffe)}
+ return ' · ⏱ attente fichiers '+f(TM.octets)+' ('+(n/1048576).toFixed(0)+' Mo'+(PERSO_CACHE?', depuis la mémoire de l’iPhone':'')+') · décodage '+f(TM.decodage)+' · os '+f(TM.os)+' · pointes '+f(TM.pointes||0)+' · préchauffage '+f(TM.chauffe)}
 function triangles(root){let n=0;root.traverse(o=>{if(o.isMesh&&o.geometry){const g=o.geometry;n+=g.index?g.index.count/3:(g.attributes.position?g.attributes.position.count/3:0)}});return Math.round(n/1000)+' k'}
 
 // ---------- joueur ----------
@@ -676,6 +713,7 @@ PERSO.startLoad=function(){
    .then(o=>{const t=performance.now();ajouter(k,o.animations&&o.animations[0],o);TM.os+=performance.now()-t})
    .catch(e=>warn('animation',k,e.message))),Promise.resolve())
    .then(()=>{let corr='';try{corr=' · os : '+PERSO.methode+verifierPose(root,holder,bones,mixer,PERSO.actions,RCS)}catch(e){warn('vérification pose',e)}
+   try{const t=performance.now();const np=reparerPointes(root,mixer,PERSO.actions);TM.pointes=performance.now()-t;if(np)poidsRep+=np;corr+=' · pointes réparées '+np}catch(e){warn('pointes',e)}
    montrer();
    {const t=performance.now();try{prechauffer(root)}catch(e){warn('préchauffage',e)}TM.chauffe=performance.now()-t} // textures envoyées à la carte graphique + shaders compilés PENDANT l'écran de chargement (sinon : saccade au premier affichage)
    PERSO._fini();if(!PERSO.ready)throw new Error('aucune animation chargée');status('Personnage chargé ('+Object.keys(PERSO.actions).length+' animations · '+triangles(root)+' triangles'+corr+(poidsRep?' · '+poidsRep+' sommets de peau réparés':'')+tempsStats()+(PERSO.vAnim?' · pas mesurés : marche '+(PERSO.vAnim.walk?PERSO.vAnim.walk.toFixed(1):'?')+' m/s, course '+(PERSO.vAnim.run?PERSO.vAnim.run.toFixed(1):'?')+' m/s':'')+(PERSO.bob&&PERSO.bob.run?' · rebond course '+Math.round(PERSO.bob.run.pp*100)+' cm':'')+')',30000)});
