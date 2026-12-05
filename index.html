@@ -2027,9 +2027,9 @@ function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dan
  grp.traverse(n=>{n.updateMatrix();n.matrixAutoUpdate=false});
  tg.add(grp);BENCHPLACED+=pick.length}
 
-// ===== Oiseaux animés avec système LOD (16 pigeons détaillés proches + 60+ pigeons LOD InstancedMesh dans toute la ville) =====
+// ===== Oiseaux animés avec système LOD (16 pigeons détaillés proches + 60+ pigeons LOD InstancedMesh, visibles dès le départ) =====
 const BIRD_URLS=[R2+'Animaux/pigeon_-_stylized_3d_model%20(1).glb',base+'Models/pigeon_-_stylized_3d_model (1).glb'];
-const BIRD_TOTAL=75,BIRD_POOL_SIZE=16,BIRD_BASE_SCALE=0.025,BIRD_DETAIL_IN=80,BIRD_DETAIL_OUT=92,BIRD_FAR_CULL=280,FLOCK_COUNT=10;
+const BIRD_TOTAL=75,BIRD_POOL_SIZE=16,BIRD_BASE_SCALE=0.045,BIRD_DETAIL_IN=80,BIRD_DETAIL_OUT=92,BIRD_FAR_CULL=260,FLOCK_COUNT=10;
 const BIRD_CLIPS={},BIRDS=[],BIRD_POOL=[],BIRD_PERCHES=[],BIRD_GROUND=[];
 const birdGroup=new THREE.Group();birdGroup.name='Oiseaux';scene.add(birdGroup);
 let _birdBase=null,_birdFrame=0,_birdSpawned=false,_birdLodIM=null;
@@ -2071,12 +2071,11 @@ function syncSlotToBird(b){
 }
 
 function createLodBirdMesh(){
- // Silhouette low-poly légère (corps + 2 ailes) battant des ailes sur GPU en 1 seul draw call
  const pos=new Float32Array([
-   0, 0.03,  0.24,  -0.06, 0.01, -0.04,   0.06, 0.01, -0.04, // avant / tête
-  -0.06,0.01,-0.04,   0,   -0.01,-0.24,   0.06, 0.01, -0.04, // queue
-  -0.04,0.02, 0.06,  -0.36, 0.05,-0.02,  -0.04, 0.02, -0.08, // aile gauche
-   0.04,0.02, 0.06,   0.04, 0.02,-0.08,   0.36, 0.05, -0.02  // aile droite
+   0, 0.04,  0.34,  -0.08, 0.01, -0.05,   0.08, 0.01, -0.05,
+  -0.08,0.01,-0.05,   0,   -0.01,-0.34,   0.08, 0.01, -0.05,
+  -0.05,0.02, 0.08,  -0.50, 0.07,-0.03,  -0.05, 0.02, -0.10,
+   0.05,0.02, 0.08,   0.05, 0.02,-0.10,   0.50, 0.07, -0.03
  ]);
  const g=new THREE.BufferGeometry();
  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
@@ -2086,7 +2085,7 @@ function createLodBirdMesh(){
   sh.uniforms.uBirdT=_birdTimeU;
   sh.vertexShader=sh.vertexShader
    .replace('#include <common>','#include <common>\nuniform float uBirdT;')
-   .replace('#include <begin_vertex>','#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat _bw=max(0.0,abs(position.x)-0.06);transformed.y+=sin(uBirdT*11.0+instanceMatrix[3].x*0.37+instanceMatrix[3].z*0.29)*_bw*1.05;\n#endif');
+   .replace('#include <begin_vertex>','#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat _bw=max(0.0,abs(position.x)-0.08);transformed.y+=sin(uBirdT*11.0+instanceMatrix[3].x*0.37+instanceMatrix[3].z*0.29)*_bw*1.1;\n#endif');
  };
  m.customProgramCacheKey=()=>'birdLod1';
  const im=new THREE.InstancedMesh(g,m,BIRD_TOTAL);
@@ -2101,15 +2100,26 @@ function collectBirdPerches(){
  for(const p of LAMPS){
   if(p&&!p.nh&&isFinite(p.y))BIRD_PERCHES.push({x:p.x,y:p.y+0.12,z:p.z,ground:false,busy:false});
  }
- const span=Math.min(260,Math.max(120,(MAP.W||300)*0.55)),step=16;
+ const span=Math.min(180,Math.max(100,(MAP.W||240)*0.45)),step=14;
  for(let x=-span;x<=span;x+=step){
   for(let z=-span;z<=span;z+=step){
    const h=topAt(x,z);
-   if(h>MAP.g+6&&h<MAP.g+130)BIRD_PERCHES.push({x:x+(Math.random()-.5)*2,y:h+0.05,z:z+(Math.random()-.5)*2,ground:false,busy:false});
+   if(h>MAP.g+6&&h<MAP.g+120)BIRD_PERCHES.push({x:x+(Math.random()-.5)*2,y:h+0.05,z:z+(Math.random()-.5)*2,ground:false,busy:false});
   }
  }
  if(MAP.list&&MAP.list.length){
-  const n=Math.min(120,MAP.list.length);
+  const px=P.x||0,pz=P.z||0;
+  // Ajouter d'abord des points marchables proches du départ du joueur
+  for(let i=0;i<160&&BIRD_GROUND.length<35;i++){
+   const idx=MAP.list[(Math.random()*MAP.list.length)|0];
+   const xz=cellXZ(idx);
+   const d=Math.hypot(xz[0]-px,xz[1]-pz);
+   if(d>6&&d<45){
+    const gy=groundAtCity(xz[0],xz[1]);
+    BIRD_GROUND.push({x:xz[0],y:gy+0.03,z:xz[1],ground:true,busy:false});
+   }
+  }
+  const n=Math.min(100,MAP.list.length);
   for(let i=0;i<n;i++){
    const idx=MAP.list[(Math.random()*MAP.list.length)|0];
    const xz=cellXZ(idx);
@@ -2141,37 +2151,51 @@ function startleBird(b,fromX,fromZ,chain){
 
 function trySpawnBirds(){
  if(_birdSpawned||!_birdBase||!MAP)return;
- if(!BIRD_PERCHES.length)collectBirdPerches();
+ if(!BIRD_PERCHES.length||!BIRD_GROUND.length)collectBirdPerches();
  if(!THREE.SkeletonUtils||!THREE.SkeletonUtils.clone){console.warn('[oiseaux] SkeletonUtils manquant');return}
  _birdSpawned=true;
  if(!_birdLodIM)_birdLodIM=createLodBirdMesh();
- const gY=MAP.g||0;
- const span=Math.min(240,Math.max(120,(MAP.W||300)*0.5));
- // Pool de 16 pigeons haute qualité (SkinnedMesh + AnimationMixer) réutilisés dynamiquement autour de la caméra
+ const gY=MAP.g||0,px=P.x||0,pz=P.z||0;
+ const span=Math.min(160,Math.max(100,(MAP.W||240)*0.45));
  for(let s=0;s<BIRD_POOL_SIZE;s++){
   const model=THREE.SkeletonUtils.clone(_birdBase);
-  model.rotation.set(-Math.PI/2,0,0); // le GLB est en +Z haut / -Y avant -> +Y haut / +Z avant
+  model.rotation.set(-Math.PI/2,0,0);
   model.traverse(c=>{if(c.isMesh){c.castShadow=false;c.receiveShadow=false;c.userData.noCast=true;c.frustumCulled=true}});
   const grp=new THREE.Group();grp.add(model);grp.visible=false;
   birdGroup.add(grp);
   const mixer=new THREE.AnimationMixer(model);
   BIRD_POOL.push({group:grp,model,mixer,actions:{},cur:null,owner:null});
  }
- // 75 pigeons répartis dans toute la ville (10 nuées)
  const flockCenters=[];
- for(let f=0;f<FLOCK_COUNT;f++)flockCenters.push({x:(Math.random()*2-1)*span,z:(Math.random()*2-1)*span,alt:gY+15+Math.random()*22});
+ // Les 3 premières nuées tournent directement autour de la zone de départ du joueur !
+ flockCenters.push({x:px,z:pz,alt:gY+8+Math.random()*5});
+ flockCenters.push({x:px+(Math.random()-.5)*40,z:pz+(Math.random()-.5)*40,alt:gY+10+Math.random()*6});
+ flockCenters.push({x:px+(Math.random()-.5)*60,z:pz+(Math.random()-.5)*60,alt:gY+12+Math.random()*8});
+ for(let f=3;f<FLOCK_COUNT;f++)flockCenters.push({x:(Math.random()*2-1)*span,z:(Math.random()*2-1)*span,alt:gY+10+Math.random()*16});
+
  for(let i=0;i<BIRD_TOTAL;i++){
-  const fl=flockCenters[i%FLOCK_COUNT];
-  const cx=fl.x+(Math.random()-.5)*24,cz=fl.z+(Math.random()-.5)*24;
-  const rad=22+Math.random()*50,alt=fl.alt+(Math.random()-.5)*6,ang=Math.random()*Math.PI*2;
+  const nearStart=i<18;
+  const fl=nearStart?flockCenters[i%3]:flockCenters[3+((i-18)%(FLOCK_COUNT-3))];
+  const cx=fl.x+(Math.random()-.5)*(nearStart?12:24),cz=fl.z+(Math.random()-.5)*(nearStart?12:24);
+  const rad=nearStart?(10+Math.random()*20):(18+Math.random()*42);
+  const alt=fl.alt+(Math.random()-.5)*4,ang=Math.random()*Math.PI*2;
+  let bx=cx+Math.cos(ang)*rad,by=alt,bz=cz+Math.sin(ang)*rad;
+  let st='fly',onG=false,perch=null,tm=4+Math.random()*12,wSteps=0;
+  // 6 pigeons posés/en train de marcher dès le début dans la rue autour du joueur !
+  if(i<6&&BIRD_GROUND.length){
+   const gSpot=BIRD_GROUND[i%BIRD_GROUND.length];
+   if(gSpot&&!gSpot.busy){
+    gSpot.busy=true;perch=gSpot;onG=true;st='idle';tm=2+Math.random()*4;wSteps=3;
+    bx=gSpot.x;by=gSpot.y;bz=gSpot.z;
+   }
+  }
   BIRDS.push({
    idx:i,slot:null,scale:0.5+Math.random()*0.3,timeScale:0.8+Math.random()*0.4,
-   x:cx+Math.cos(ang)*rad,y:alt,z:cz+Math.sin(ang)*rad,
-   qx:0,qy:0,qz:0,qw:1,
-   state:'fly',cx,cz,rad,alt,ang,spd:6.5+Math.random()*3.8,
+   x:bx,y:by,z:bz,qx:0,qy:0,qz:0,qw:1,
+   state:st,cx,cz,rad,alt,ang,spd:6.5+Math.random()*3.8,
    dir:Math.random()<.5?1:-1,bob:Math.random()*6.283,glideTimer:3+Math.random()*5,gliding:false,
-   timer:5+Math.random()*16,perch:null,onGround:false,
-   walkTx:0,walkTz:0,walkTy:0,walkSteps:0,
+   timer:tm,perch,onGround:onG,
+   walkTx:0,walkTz:0,walkTy:0,walkSteps:wSteps,
    fleeDirX:0,fleeDirZ:1,lx:0,ly:0,lz:0,dCam:999,score:999,accDt:0
   });
  }
@@ -2203,7 +2227,6 @@ function updateBirds(dt){
  const cfx=_bvC.x,cfz=_bvC.z;
  const scareR=P.run?8.0:5.0,gY=MAP.g||0;
 
- // 1) Mise à jour légère de l'IA des 75 pigeons + calcul de priorité caméra (avec anticipation devant la caméra)
  for(let i=0;i<BIRDS.length;i++){
   const b=BIRDS[i];
   const dCam=Math.hypot(b.x-camX,b.y-camY,b.z-camZ);
@@ -2216,7 +2239,7 @@ function updateBirds(dt){
    b.bob+=dt*1.3;
    const nx=b.cx+Math.cos(b.ang)*b.rad,nz=b.cz+Math.sin(b.ang)*b.rad;
    const roofH=topAt(nx,nz);
-   const minAlt=Math.max(b.alt+Math.sin(b.bob)*1.6,roofH>gY?roofH+4.5:gY+10);
+   const minAlt=Math.max(b.alt+Math.sin(b.bob)*1.6,roofH>gY?roofH+4.0:gY+6.5);
    const ny=b.y+(minAlt-b.y)*Math.min(1,dt*2.5);
    const dx=nx-b.x,dy=ny-b.y,dz=nz-b.z;
    b.x=nx;b.y=ny;b.z=nz;
@@ -2234,7 +2257,7 @@ function updateBirds(dt){
    }
    b.timer-=dt;
    if(b.timer<=0&&dCam<130&&(BIRD_PERCHES.length||BIRD_GROUND.length)){
-    const useGround=BIRD_GROUND.length&&Math.random()<0.42;
+    const useGround=BIRD_GROUND.length&&Math.random()<0.45;
     const pool=useGround?BIRD_GROUND:BIRD_PERCHES;
     let best=null,bd=1e9;
     for(let t=0;t<10;t++){
@@ -2323,7 +2346,7 @@ function updateBirds(dt){
     if(b.perch){b.perch.busy=false;b.perch=null}
     b.onGround=false;
     b.cx=b.x+b.fleeDirX*25+(Math.random()-.5)*25;b.cz=b.z+b.fleeDirZ*25+(Math.random()-.5)*25;
-    b.rad=22+Math.random()*44;b.alt=gY+15+Math.random()*18;
+    b.rad=18+Math.random()*40;b.alt=gY+10+Math.random()*16;
     b.ang=Math.atan2(b.z-b.cz,b.x-b.cx);
     b.state='fly';b.timer=10+Math.random()*16;b.gliding=false;
     if(b.slot)playSlotAnim(b.slot,['PigeonALL_FlyLoop'],0.3,true,false);
@@ -2331,7 +2354,6 @@ function updateBirds(dt){
   }
  }
 
- // 2) Attribution dynamique du pool haute qualité (16 pigeons max autour/devant la caméra)
  for(let s=0;s<BIRD_POOL.length;s++){
   const sl=BIRD_POOL[s];
   if(sl.owner&&sl.owner.dCam>BIRD_DETAIL_OUT){sl.owner.slot=null;sl.owner=null;sl.group.visible=false}
@@ -2350,7 +2372,6 @@ function updateBirds(dt){
   }
  }
 
- // 3) Rendu : 16 pigeons animés (SkinnedMesh) + tous les autres en 1 seul draw call LOD (InstancedMesh)
  let lodN=0;
  for(let i=0;i<BIRDS.length;i++){
   const b=BIRDS[i];
@@ -2366,7 +2387,7 @@ function updateBirds(dt){
    }
   }else if(_birdLodIM&&b.dCam<BIRD_FAR_CULL){
    _bq.set(b.qx,b.qy,b.qz,b.qw);
-   _bs.setScalar(b.scale*1.15);
+   _bs.setScalar(b.scale*1.5);
    _bm4.compose(_bvA.set(b.x,b.y,b.z),_bq,_bs);
    _birdLodIM.setMatrixAt(lodN++,_bm4);
   }
