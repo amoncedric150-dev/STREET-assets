@@ -179,7 +179,27 @@ function retarget(clip,bones,nom,srcRoot,tgtRoot,rest){
  clip.tracks.forEach(t=>{
   const i=t.name.indexOf('.');if(i<0)return;
   const prop=t.name.slice(i+1);
-  if(prop!=='quaternion')return;            // on garde seulement les rotations : le personnage reste « sur place », le jeu gère le déplacement
+  if(prop==='position'){
+   const kPos=cle(t.name.slice(0,i)),bPos=parNom.get(kPos);
+   if(bPos&&kPos.toLowerCase()==='hips'){
+    const sbPos=srcPar.get(kPos);
+    const hyS=(sbPos&&sbPos.position.y>1)?sbPos.position.y:98;
+    const hyT=bPos.position.y>1?bPos.position.y:99;
+    const sc=hyT/hyS,v=t.values,nv=new Float32Array(v.length),n=v.length/3;
+    let mx=0,my=0,mz=0;
+    for(let j=0;j<n;j++){mx+=v[j*3];my+=v[j*3+1];mz+=v[j*3+2]}mx/=n;my/=n;mz/=n;
+    const keepZ=(nom==='idle');
+    for(let j=0;j<n;j++){
+     nv[j*3]=bPos.position.x+(v[j*3]-(keepZ?0:mx))*sc;
+     nv[j*3+1]=bPos.position.y+(v[j*3+1]-my)*sc;
+     nv[j*3+2]=bPos.position.z+(keepZ?(v[j*3+2]-mz)*sc:0);
+    }
+    const nt=new THREE.VectorKeyframeTrack(bPos.name+'.position',t.times.slice(),nv);
+    tracks.push(nt);
+   }
+   return;
+  }
+  if(prop!=='quaternion')return;
   const k=cle(t.name.slice(0,i)),bone=parNom.get(k);
   if(CFG.doigtsRepos&&/(thumb|index|middle|ring|pinky)\d/i.test(k))return;
   if(!bone){perdus++;return}
@@ -840,32 +860,7 @@ PERSO.update=function(P,dt){
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
  // 3) pieds plantés à l'arrêt (IK) : seulement UNE FOIS l'Idle installé (les pieds ont alors rejoint naturellement leur position Idle, en suivant le fondu) ; relâché en douceur dès qu'on repart
- // Ancrage horizontal doux en Idle : compense le balancement des hanches sur PERSO.model.position.x/z
- // pour que le pied d'appui reste collé au goudron sans toucher aux os des genoux/chevilles (zéro bug).
- try{
-  const wiA=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.65,.98):0;
-  if(wiA>0.01&&PERSO.os&&PERSO.os.fl&&PERSO.os.fr){
-   PERSO.model.position.x=0;PERSO.model.position.z=0;P.m.updateMatrixWorld(true);
-   const fl=PERSO.os.fl,fr=PERSO.os.fr;
-   fl.getWorldPosition(_rv);P.m.worldToLocal(_rv);
-   fr.getWorldPosition(_rw);P.m.worldToLocal(_rw);
-   // pied le plus bas = pied d'appui ; on ancre le milieu pondéré vers le pied posé
-   const wl=_rv.y<=_rw.y?0.75:0.25,wr=1-wl;
-   const fx=_rv.x*wl+_rw.x*wr,fz=_rv.z*wl+_rw.z*wr;
-   if(!PERSO._anc||wiA<.75){PERSO._anc={x:fx,z:fz}}
-   const dx=THREE.MathUtils.clamp(PERSO._anc.x-fx,-.12,.12)*wiA;
-   const dz=THREE.MathUtils.clamp(PERSO._anc.z-fz,-.12,.12)*wiA;
-   PERSO._ax=(PERSO._ax||0)+(dx-(PERSO._ax||0))*Math.min(1,14*dt);
-   PERSO._az=(PERSO._az||0)+(dz-(PERSO._az||0))*Math.min(1,14*dt);
-   PERSO.model.position.x=PERSO._ax;PERSO.model.position.z=PERSO._az;
-   P.m.updateMatrixWorld(true);
-  }else{
-   PERSO._anc=null;
-   PERSO._ax=(PERSO._ax||0)*(1-Math.min(1,12*dt));
-   PERSO._az=(PERSO._az||0)*(1-Math.min(1,12*dt));
-   PERSO.model.position.x=PERSO._ax;PERSO.model.position.z=PERSO._az;
-  }
- }catch(e){}
+ PERSO.model.position.x=0;PERSO.model.position.z=0;
  try{if(CFG.pinPieds){
   const wi=A.idle?A.idle.getEffectiveWeight():0;
   if(wi<.5)PERSO._pin=false;
@@ -895,7 +890,7 @@ PERSO.update=function(P,dt){
   if(PERSO.base===undefined)PERSO.base=PERSO.model.position.y; // niveau de base du modèle (sans rebond) ; la hauteur réelle = base + rebond
   // rebond du corps : somme des courbes de marche / course selon leur poids du moment (l'Idle n'en a pas : pieds plantés)
   let bob=0;
-  if(CFG.rebond>0&&PERSO.bob){['walk','run'].forEach(k=>{const c=PERSO.bob[k],a=A[k];if(c&&a){const w=a.getEffectiveWeight();if(w>.001)bob+=w*valRebond(c,a.time)}});bob*=CFG.rebond}
+  if(false&&CFG.rebond>0&&PERSO.bob){['walk','run'].forEach(k=>{const c=PERSO.bob[k],a=A[k];if(c&&a){const w=a.getEffectiveWeight();if(w>.001)bob+=w*valRebond(c,a.time)}});bob*=CFG.rebond}
   const bNow=S.bas()-P.m.position.y-PERSO.model.position.y+bob; // pose seule + rebond de ce moment (base à 0)
   const ac=A[PERSO.curK],fen=(ac&&(PERSO.curK==='walk'||PERSO.curK==='run'))?THREE.MathUtils.clamp(ac.getClip().duration/Math.max(.2,ac.timeScale)*.6,.6,1.8):.6; // fenêtre = un pas complet au moins (marche lente : pas plus long)
   // en course / marche : on retient le point le plus bas des 0,6 dernières secondes = le moment où le pied touche le sol à chaque foulée ; le corps est calé là-dessus, donc le pied d'appui touche le goudron exactement comme à l'Idle (avant : le corps ne redescendait que lentement et le pied restait en l'air)
