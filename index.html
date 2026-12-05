@@ -40,6 +40,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/meshopt_decoder.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
+<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="Perso.js?v=42"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
@@ -863,7 +864,7 @@ $('in').onclick=()=>{if(!sel||!sel.name){ii.textContent='Cet objet n\'a pas de n
 $('im').onclick=()=>{if(!sel)return;const ms=[].concat(sel.material),out=[];wrap.traverse(c=>{if(c.isMesh&&visChain(c)&&[].concat(c.material).some(x=>ms.includes(x)))out.push(c)});applyHide(out,'MATÉRIAU : "'+matNames(sel)+'"')};
 $('iu').onclick=()=>{const a=hid.pop();if(!a){ii.textContent='Rien à annuler.';return}a.forEach(n=>n.visible=true);hidLog.pop();ii.textContent='Annulé ('+a.length+' objet(s) remis).';rebuild()};
 $('il').onclick=()=>{const t=hidLog.length?hidLog.join('\n'):'(aucun objet masqué)';it.style.display='block';it.value=t;it.select();try{navigator.clipboard.writeText(t)}catch(e){}};
-$('il2').onclick=()=>{if(!sel||!sel.name){ii.textContent='Touche d\'abord un objet qui a un nom.';return}LAMPNAMES.add(sel.name);saveTags();const how=buildLights();ii.textContent='Lampe : « '+sel.name+' » → '+LAMPS.length+' lampadaires ('+how+')'};
+$('il2').onclick=()=>{if(!sel||!sel.name){ii.textContent='Touche d\'abord un objet qui a un nom.';return}LAMPNAMES.add(sel.name);saveTags();const how=buildLights();collectBirdPerches();trySpawnBirds();ii.textContent='Lampe : « '+sel.name+' » → '+LAMPS.length+' lampadaires ('+how+')'};
 $('iw').onclick=()=>{if(!sel)return;let n=0;[].concat(sel.material).forEach(m=>{if(m&&m.isMeshStandardMaterial){patchWindows(m,!m.map);if(m.name)WINMATS.add(m.name);const U=m.userData.winU;if(U&&m.map&&U.uMode.value===0&&MASKS.has(m.map.image)&&!MASKS.get(m.map.image).count)U.uMode.value=2;n++}});saveTags();ii.textContent='Fenêtres : matériau '+matNames(sel)+' → lumière la nuit ('+n+')'};
 $('ic').onclick=()=>{if(!sel)return;const txt=sel.name||'(sans nom)';if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(()=>{$('ic').textContent='Copié ✓';setTimeout(()=>$('ic').textContent='Copier',1500)}).catch(()=>{it.style.display='block';it.value=ii.textContent;it.select()})}else{it.style.display='block';it.value=ii.textContent;it.select()}};
 $('bi').onclick=()=>{if(!INSPECT_UI){inspOn=false;ip.style.display='none';if(selBox)selBox.visible=false;return}inspOn=!inspOn;ip.style.display=inspOn?'block':'none';$('bi').textContent=inspOn?'Inspecter ✓':'Inspecter';if(!inspOn&&selBox)selBox.visible=false};
@@ -2025,6 +2026,358 @@ function addBenches(tg,i,j){ // pose les bancs de la tuile (i,j) : positions dan
  try{mergeByMaterial(grp)}catch(e){console.warn('Bancs : fusion',e)}
  grp.traverse(n=>{n.updateMatrix();n.matrixAutoUpdate=false});
  tg.add(grp);BENCHPLACED+=pick.length}
+
+// ===== Oiseaux animés avec système LOD (16 pigeons détaillés proches + 60+ pigeons LOD InstancedMesh dans toute la ville) =====
+const BIRD_URLS=[R2+'Animaux/pigeon_-_stylized_3d_model%20(1).glb',base+'Models/pigeon_-_stylized_3d_model (1).glb'];
+const BIRD_TOTAL=75,BIRD_POOL_SIZE=16,BIRD_BASE_SCALE=0.025,BIRD_DETAIL_IN=80,BIRD_DETAIL_OUT=92,BIRD_FAR_CULL=280,FLOCK_COUNT=10;
+const BIRD_CLIPS={},BIRDS=[],BIRD_POOL=[],BIRD_PERCHES=[],BIRD_GROUND=[];
+const birdGroup=new THREE.Group();birdGroup.name='Oiseaux';scene.add(birdGroup);
+let _birdBase=null,_birdFrame=0,_birdSpawned=false,_birdLodIM=null;
+const _birdTimeU={value:0};
+const _bvA=new THREE.Vector3(),_bvB=new THREE.Vector3(),_bvC=new THREE.Vector3(),_bm4=new THREE.Matrix4(),_bq=new THREE.Quaternion(),_bs=new THREE.Vector3();
+
+function pickBirdClip(names){
+ for(const n of names)if(BIRD_CLIPS[n])return BIRD_CLIPS[n];
+ const keys=Object.keys(BIRD_CLIPS);
+ for(const n of names){const re=new RegExp(n.replace('PigeonALL_',''),'i');const k=keys.find(x=>re.test(x));if(k)return BIRD_CLIPS[k]}
+ return keys.length?BIRD_CLIPS[keys[0]]:null;
+}
+
+function playSlotAnim(slot,names,fade=0.3,loop=true,randPhase=false){
+ if(!slot)return null;
+ const clip=pickBirdClip(names);if(!clip)return null;
+ let act=slot.actions[clip.name];
+ if(!act){act=slot.mixer.clipAction(clip);slot.actions[clip.name]=act}
+ act.setLoop(loop?THREE.LoopRepeat:THREE.LoopOnce,loop?Infinity:1);
+ act.clampWhenFinished=!loop;
+ if(slot.cur===act){if(!act.isRunning())act.reset().play();return act}
+ act.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+ if(randPhase&&clip.duration>0)act.time=Math.random()*clip.duration;
+ if(slot.cur&&slot.cur!==act&&fade>0)slot.cur.crossFadeTo(act,fade,true);
+ slot.cur=act;
+ return act;
+}
+
+function syncSlotToBird(b){
+ const s=b.slot;if(!s)return;
+ s.group.scale.setScalar(BIRD_BASE_SCALE*b.scale);
+ s.mixer.timeScale=b.timeScale;
+ if(b.state==='fly')playSlotAnim(s,[b.gliding?'PigeonALL_Circle':'PigeonALL_FlyLoop'],0,true,true);
+ else if(b.state==='approach')playSlotAnim(s,['PigeonALL_FlyLoop'],0,true,true);
+ else if(b.state==='land')playSlotAnim(s,['PigeonALL_Land'],0,false,false);
+ else if(b.state==='walk')playSlotAnim(s,['PigeonALL_Walk'],0,true,true);
+ else if(b.state==='takeoff')playSlotAnim(s,['PigeonALL_TakeOff'],0,false,false);
+ else playSlotAnim(s,[b.onGround?'PigeonALL_Peck':'PigeonALL_IdleLoop','PigeonALL_Idle'],0,true,true);
+}
+
+function createLodBirdMesh(){
+ // Silhouette low-poly légère (corps + 2 ailes) battant des ailes sur GPU en 1 seul draw call
+ const pos=new Float32Array([
+   0, 0.03,  0.24,  -0.06, 0.01, -0.04,   0.06, 0.01, -0.04, // avant / tête
+  -0.06,0.01,-0.04,   0,   -0.01,-0.24,   0.06, 0.01, -0.04, // queue
+  -0.04,0.02, 0.06,  -0.36, 0.05,-0.02,  -0.04, 0.02, -0.08, // aile gauche
+   0.04,0.02, 0.06,   0.04, 0.02,-0.08,   0.36, 0.05, -0.02  // aile droite
+ ]);
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+ g.computeVertexNormals();
+ const m=new THREE.MeshLambertMaterial({color:0x86909c,side:THREE.DoubleSide});
+ m.onBeforeCompile=sh=>{
+  sh.uniforms.uBirdT=_birdTimeU;
+  sh.vertexShader=sh.vertexShader
+   .replace('#include <common>','#include <common>\nuniform float uBirdT;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat _bw=max(0.0,abs(position.x)-0.06);transformed.y+=sin(uBirdT*11.0+instanceMatrix[3].x*0.37+instanceMatrix[3].z*0.29)*_bw*1.05;\n#endif');
+ };
+ m.customProgramCacheKey=()=>'birdLod1';
+ const im=new THREE.InstancedMesh(g,m,BIRD_TOTAL);
+ im.name='Oiseaux_LOD';im.frustumCulled=false;im.castShadow=false;im.receiveShadow=false;im.userData.noCast=true;im.count=0;
+ birdGroup.add(im);
+ return im;
+}
+
+function collectBirdPerches(){
+ BIRD_PERCHES.length=0;BIRD_GROUND.length=0;
+ if(!MAP)return;
+ for(const p of LAMPS){
+  if(p&&!p.nh&&isFinite(p.y))BIRD_PERCHES.push({x:p.x,y:p.y+0.12,z:p.z,ground:false,busy:false});
+ }
+ const span=Math.min(260,Math.max(120,(MAP.W||300)*0.55)),step=16;
+ for(let x=-span;x<=span;x+=step){
+  for(let z=-span;z<=span;z+=step){
+   const h=topAt(x,z);
+   if(h>MAP.g+6&&h<MAP.g+130)BIRD_PERCHES.push({x:x+(Math.random()-.5)*2,y:h+0.05,z:z+(Math.random()-.5)*2,ground:false,busy:false});
+  }
+ }
+ if(MAP.list&&MAP.list.length){
+  const n=Math.min(120,MAP.list.length);
+  for(let i=0;i<n;i++){
+   const idx=MAP.list[(Math.random()*MAP.list.length)|0];
+   const xz=cellXZ(idx);
+   if(Math.abs(xz[0])<=span&&Math.abs(xz[1])<=span){
+    const gy=groundAtCity(xz[0],xz[1]);
+    BIRD_GROUND.push({x:xz[0],y:gy+0.03,z:xz[1],ground:true,busy:false});
+   }
+  }
+ }
+}
+
+function startleBird(b,fromX,fromZ,chain){
+ if(!b||b.state==='fly'||b.state==='takeoff'||b.state==='approach')return;
+ if(b.perch){b.perch.busy=false;b.perch=null}
+ const dx=b.x-fromX,dz=b.z-fromZ;
+ const ang=Math.atan2(dz,dx)+(Math.random()-.5)*0.7;
+ b.fleeDirX=Math.cos(ang);b.fleeDirZ=Math.sin(ang);
+ b.state='takeoff';b.timer=0.85;
+ if(b.slot)playSlotAnim(b.slot,['PigeonALL_TakeOff'],0.3,false,false);
+ if(chain){
+  for(let j=0;j<BIRDS.length;j++){
+   const o=BIRDS[j];
+   if(o!==b&&(o.state==='idle'||o.state==='walk')&&Math.hypot(o.x-b.x,o.z-b.z)<6.5){
+    startleBird(o,fromX,fromZ,false);
+   }
+  }
+ }
+}
+
+function trySpawnBirds(){
+ if(_birdSpawned||!_birdBase||!MAP)return;
+ if(!BIRD_PERCHES.length)collectBirdPerches();
+ if(!THREE.SkeletonUtils||!THREE.SkeletonUtils.clone){console.warn('[oiseaux] SkeletonUtils manquant');return}
+ _birdSpawned=true;
+ if(!_birdLodIM)_birdLodIM=createLodBirdMesh();
+ const gY=MAP.g||0;
+ const span=Math.min(240,Math.max(120,(MAP.W||300)*0.5));
+ // Pool de 16 pigeons haute qualité (SkinnedMesh + AnimationMixer) réutilisés dynamiquement autour de la caméra
+ for(let s=0;s<BIRD_POOL_SIZE;s++){
+  const model=THREE.SkeletonUtils.clone(_birdBase);
+  model.rotation.set(-Math.PI/2,0,0); // le GLB est en +Z haut / -Y avant -> +Y haut / +Z avant
+  model.traverse(c=>{if(c.isMesh){c.castShadow=false;c.receiveShadow=false;c.userData.noCast=true;c.frustumCulled=true}});
+  const grp=new THREE.Group();grp.add(model);grp.visible=false;
+  birdGroup.add(grp);
+  const mixer=new THREE.AnimationMixer(model);
+  BIRD_POOL.push({group:grp,model,mixer,actions:{},cur:null,owner:null});
+ }
+ // 75 pigeons répartis dans toute la ville (10 nuées)
+ const flockCenters=[];
+ for(let f=0;f<FLOCK_COUNT;f++)flockCenters.push({x:(Math.random()*2-1)*span,z:(Math.random()*2-1)*span,alt:gY+15+Math.random()*22});
+ for(let i=0;i<BIRD_TOTAL;i++){
+  const fl=flockCenters[i%FLOCK_COUNT];
+  const cx=fl.x+(Math.random()-.5)*24,cz=fl.z+(Math.random()-.5)*24;
+  const rad=22+Math.random()*50,alt=fl.alt+(Math.random()-.5)*6,ang=Math.random()*Math.PI*2;
+  BIRDS.push({
+   idx:i,slot:null,scale:0.5+Math.random()*0.3,timeScale:0.8+Math.random()*0.4,
+   x:cx+Math.cos(ang)*rad,y:alt,z:cz+Math.sin(ang)*rad,
+   qx:0,qy:0,qz:0,qw:1,
+   state:'fly',cx,cz,rad,alt,ang,spd:6.5+Math.random()*3.8,
+   dir:Math.random()<.5?1:-1,bob:Math.random()*6.283,glideTimer:3+Math.random()*5,gliding:false,
+   timer:5+Math.random()*16,perch:null,onGround:false,
+   walkTx:0,walkTz:0,walkTy:0,walkSteps:0,
+   fleeDirX:0,fleeDirZ:1,lx:0,ly:0,lz:0,dCam:999,score:999,accDt:0
+  });
+ }
+}
+
+function loadBirds(){
+ const tryOne=idx=>{
+  if(idx>=BIRD_URLS.length){console.warn('[oiseaux] impossible de charger le GLB');return}
+  loader.load(BIRD_URLS[idx],gltf=>{
+   _birdBase=gltf.scene;
+   (gltf.animations||[]).forEach(c=>{if(c&&c.name)BIRD_CLIPS[c.name]=c});
+   console.log('[oiseaux] clips trouvés :',Object.keys(BIRD_CLIPS));
+   trySpawnBirds();
+  },undefined,()=>tryOne(idx+1));
+ };
+ tryOne(0);
+}
+
+const _birdDummy=new THREE.Object3D();
+function updateBirds(dt){
+ if(!BIRDS.length||!MAP)return;
+ const indoors=!!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.active);
+ birdGroup.visible=!indoors;
+ if(indoors)return;
+ _birdFrame++;
+ _birdTimeU.value+=dt;
+ const camX=cam.position.x,camY=cam.position.y,camZ=cam.position.z;
+ cam.getWorldDirection(_bvC);
+ const cfx=_bvC.x,cfz=_bvC.z;
+ const scareR=P.run?8.0:5.0,gY=MAP.g||0;
+
+ // 1) Mise à jour légère de l'IA des 75 pigeons + calcul de priorité caméra (avec anticipation devant la caméra)
+ for(let i=0;i<BIRDS.length;i++){
+  const b=BIRDS[i];
+  const dCam=Math.hypot(b.x-camX,b.y-camY,b.z-camZ);
+  b.dCam=dCam;
+  const ahead=Math.max(0,(b.x-camX)*cfx+(b.z-camZ)*cfz);
+  b.score=dCam-ahead*0.28;
+
+  if(b.state==='fly'){
+   b.ang+=b.dir*(b.spd/b.rad)*dt;
+   b.bob+=dt*1.3;
+   const nx=b.cx+Math.cos(b.ang)*b.rad,nz=b.cz+Math.sin(b.ang)*b.rad;
+   const roofH=topAt(nx,nz);
+   const minAlt=Math.max(b.alt+Math.sin(b.bob)*1.6,roofH>gY?roofH+4.5:gY+10);
+   const ny=b.y+(minAlt-b.y)*Math.min(1,dt*2.5);
+   const dx=nx-b.x,dy=ny-b.y,dz=nz-b.z;
+   b.x=nx;b.y=ny;b.z=nz;
+   if(dx*dx+dy*dy+dz*dz>1e-6){
+    _birdDummy.position.set(b.x,b.y,b.z);
+    _birdDummy.lookAt(b.x+dx,b.y+dy*0.35,b.z+dz);
+    _birdDummy.rotateZ(b.dir*0.18);
+    b.qx=_birdDummy.quaternion.x;b.qy=_birdDummy.quaternion.y;b.qz=_birdDummy.quaternion.z;b.qw=_birdDummy.quaternion.w;
+   }
+   b.glideTimer-=dt;
+   if(b.glideTimer<=0){
+    b.gliding=!b.gliding;
+    b.glideTimer=b.gliding?(2.0+Math.random()*2.5):(3.5+Math.random()*4.5);
+    if(b.slot)playSlotAnim(b.slot,[b.gliding?'PigeonALL_Circle':'PigeonALL_FlyLoop'],0.3,true,false);
+   }
+   b.timer-=dt;
+   if(b.timer<=0&&dCam<130&&(BIRD_PERCHES.length||BIRD_GROUND.length)){
+    const useGround=BIRD_GROUND.length&&Math.random()<0.42;
+    const pool=useGround?BIRD_GROUND:BIRD_PERCHES;
+    let best=null,bd=1e9;
+    for(let t=0;t<10;t++){
+     const c=pool[(Math.random()*pool.length)|0];
+     if(c.busy)continue;
+     if(useGround&&Math.hypot(c.x-P.x,c.z-P.z)<scareR+2)continue;
+     const d=Math.hypot(c.x-b.x,c.z-b.z);
+     if(d<115&&d<bd){bd=d;best=c}
+    }
+    if(best){
+     best.busy=true;b.perch=best;b.onGround=!!best.ground;b.state='approach';b.timer=12;
+     if(b.gliding){b.gliding=false;if(b.slot)playSlotAnim(b.slot,['PigeonALL_FlyLoop'],0.3,true,false)}
+    }else b.timer=4+Math.random()*5;
+   }
+  }else if(b.state==='approach'){
+   const pr=b.perch;
+   const tx=pr.x,ty=pr.y+1.6,tz=pr.z;
+   const dx=tx-b.x,dy=ty-b.y,dz=tz-b.z,dist=Math.hypot(dx,dy,dz);
+   if(dist<2.4){
+    b.state='land';b.timer=1.05;b.lx=b.x;b.ly=b.y;b.lz=b.z;
+    if(b.slot)playSlotAnim(b.slot,['PigeonALL_Land'],0.3,false,false);
+   }else{
+    const step=Math.min(dist,8.5*dt);
+    b.x+=dx/dist*step;b.y+=dy/dist*step;b.z+=dz/dist*step;
+    _birdDummy.position.set(b.x,b.y,b.z);_birdDummy.lookAt(b.x+dx,b.y+dy*0.4,b.z+dz);
+    b.qx=_birdDummy.quaternion.x;b.qy=_birdDummy.quaternion.y;b.qz=_birdDummy.quaternion.z;b.qw=_birdDummy.quaternion.w;
+    b.timer-=dt;
+    if(b.timer<=0){pr.busy=false;b.perch=null;b.state='fly';b.timer=8+Math.random()*10}
+   }
+  }else if(b.state==='land'){
+   const pr=b.perch;
+   b.timer-=dt;
+   const t=1-Math.max(0,b.timer/1.05);
+   b.x=b.lx+(pr.x-b.lx)*t;b.y=b.ly+(pr.y-b.ly)*t;b.z=b.lz+(pr.z-b.lz)*t;
+   if(b.timer<=0){
+    b.x=pr.x;b.y=pr.y;b.z=pr.z;
+    b.state='idle';b.timer=3.5+Math.random()*5.5;b.walkSteps=b.onGround?(2+(Math.random()*3)|0):0;
+    if(b.slot){
+     const ic=b.onGround?[['PigeonALL_Peck'],['PigeonALL_Idle'],['PigeonALL_Cooing']]:[['PigeonALL_IdleLoop','PigeonALL_Idle'],['PigeonALL_Cooing','PigeonALL_Idle']];
+     playSlotAnim(b.slot,ic[(Math.random()*ic.length)|0],0.3,true,false);
+    }
+   }
+  }else if(b.state==='idle'){
+   if(b.y<gY+4&&Math.hypot(b.x-P.x,b.z-P.z)<scareR){startleBird(b,P.x,P.z,true);continue}
+   b.timer-=dt;
+   if(b.timer<=0){
+    if(b.onGround&&b.walkSteps>0){
+     let found=false;
+     for(let k=0;k<6;k++){
+      const a=Math.random()*6.283,d=1.8+Math.random()*3.2;
+      const wx=b.x+Math.cos(a)*d,wz=b.z+Math.sin(a)*d;
+      if(canStandCity(wx,wz)){b.walkTx=wx;b.walkTz=wz;b.walkTy=groundAtCity(wx,wz)+0.03;found=true;break}
+     }
+     if(found){
+      b.walkSteps--;b.state='walk';b.timer=4.5;
+      if(b.slot)playSlotAnim(b.slot,['PigeonALL_Walk'],0.3,true,false);
+     }else{
+      b.walkSteps=0;const yawA=Math.random()*6.283;b.fleeDirX=Math.cos(yawA);b.fleeDirZ=Math.sin(yawA);
+      b.state='takeoff';b.timer=0.85;if(b.slot)playSlotAnim(b.slot,['PigeonALL_TakeOff'],0.3,false,false);
+     }
+    }else{
+     const yawA=Math.random()*6.283;b.fleeDirX=Math.cos(yawA);b.fleeDirZ=Math.sin(yawA);
+     b.state='takeoff';b.timer=0.85;
+     if(b.slot)playSlotAnim(b.slot,['PigeonALL_TakeOff'],0.3,false,false);
+    }
+   }
+  }else if(b.state==='walk'){
+   if(Math.hypot(b.x-P.x,b.z-P.z)<scareR){startleBird(b,P.x,P.z,true);continue}
+   const dx=b.walkTx-b.x,dz=b.walkTz-b.z,dist=Math.hypot(dx,dz);
+   b.timer-=dt;
+   if(dist<0.2||b.timer<=0){
+    b.state='idle';b.timer=2.5+Math.random()*4.0;
+    if(b.slot){const c=Math.random()<.6?['PigeonALL_Peck']:['PigeonALL_Idle','PigeonALL_Cooing'];playSlotAnim(b.slot,c,0.3,true,false)}
+   }else{
+    const step=Math.min(dist,1.35*dt);
+    b.x+=dx/dist*step;b.z+=dz/dist*step;b.y+=(b.walkTy-b.y)*Math.min(1,dt*8);
+    _birdDummy.position.set(b.x,b.y,b.z);_birdDummy.lookAt(b.walkTx,b.y,b.walkTz);
+    b.qx=_birdDummy.quaternion.x;b.qy=_birdDummy.quaternion.y;b.qz=_birdDummy.quaternion.z;b.qw=_birdDummy.quaternion.w;
+   }
+  }else if(b.state==='takeoff'){
+   b.timer-=dt;
+   b.y+=5.8*dt;b.x+=b.fleeDirX*4.8*dt;b.z+=b.fleeDirZ*4.8*dt;
+   _birdDummy.position.set(b.x,b.y,b.z);_birdDummy.lookAt(b.x+b.fleeDirX,b.y+0.8,b.z+b.fleeDirZ);
+   b.qx=_birdDummy.quaternion.x;b.qy=_birdDummy.quaternion.y;b.qz=_birdDummy.quaternion.z;b.qw=_birdDummy.quaternion.w;
+   if(b.timer<=0){
+    if(b.perch){b.perch.busy=false;b.perch=null}
+    b.onGround=false;
+    b.cx=b.x+b.fleeDirX*25+(Math.random()-.5)*25;b.cz=b.z+b.fleeDirZ*25+(Math.random()-.5)*25;
+    b.rad=22+Math.random()*44;b.alt=gY+15+Math.random()*18;
+    b.ang=Math.atan2(b.z-b.cz,b.x-b.cx);
+    b.state='fly';b.timer=10+Math.random()*16;b.gliding=false;
+    if(b.slot)playSlotAnim(b.slot,['PigeonALL_FlyLoop'],0.3,true,false);
+   }
+  }
+ }
+
+ // 2) Attribution dynamique du pool haute qualité (16 pigeons max autour/devant la caméra)
+ for(let s=0;s<BIRD_POOL.length;s++){
+  const sl=BIRD_POOL[s];
+  if(sl.owner&&sl.owner.dCam>BIRD_DETAIL_OUT){sl.owner.slot=null;sl.owner=null;sl.group.visible=false}
+ }
+ const cands=[];
+ for(let i=0;i<BIRDS.length;i++){const b=BIRDS[i];if(!b.slot&&b.dCam<BIRD_DETAIL_IN)cands.push(b)}
+ if(cands.length){
+  cands.sort((a,b)=>a.score-b.score);
+  let ci=0;
+  for(let s=0;s<BIRD_POOL.length&&ci<cands.length;s++){
+   const sl=BIRD_POOL[s];
+   if(!sl.owner){
+    const b=cands[ci++];
+    sl.owner=b;b.slot=sl;sl.group.visible=true;syncSlotToBird(b);
+   }
+  }
+ }
+
+ // 3) Rendu : 16 pigeons animés (SkinnedMesh) + tous les autres en 1 seul draw call LOD (InstancedMesh)
+ let lodN=0;
+ for(let i=0;i<BIRDS.length;i++){
+  const b=BIRDS[i];
+  if(b.slot){
+   const sl=b.slot;
+   sl.group.position.set(b.x,b.y,b.z);
+   sl.group.quaternion.set(b.qx,b.qy,b.qz,b.qw);
+   if(b.dCam<55){
+    sl.mixer.update(dt+b.accDt);b.accDt=0;
+   }else{
+    b.accDt+=dt;
+    if((_birdFrame+i)%2===0){sl.mixer.update(b.accDt);b.accDt=0}
+   }
+  }else if(_birdLodIM&&b.dCam<BIRD_FAR_CULL){
+   _bq.set(b.qx,b.qy,b.qz,b.qw);
+   _bs.setScalar(b.scale*1.15);
+   _bm4.compose(_bvA.set(b.x,b.y,b.z),_bq,_bs);
+   _birdLodIM.setMatrixAt(lodN++,_bm4);
+  }
+ }
+ if(_birdLodIM){
+  _birdLodIM.count=lodN;
+  if(lodN>0)_birdLodIM.instanceMatrix.needsUpdate=true;
+ }
+}
+loadBirds();
+
 const BENCHP=loadBenchModel();
 const PRELOAD=Promise.all([BENCHP,loadLampModels(),loadBinModels(),loadHydrantModels(),loadTrafficModels(),loadBollardModel()]); // + le personnage : l'écran de chargement attend qu'il soit prêt (30 s max), il apparaît donc en même temps que la ville; // téléchargés EN PARALLÈLE de la ville (avant : on attendait la ville, puis eux)
 tryLoad([R2+'new_york_city.glb',base+'Models/new_york_city.glb'],g=>{window.__tDL=performance.now();bootSet('Construction de la ville…',.9);bootSet('Chargement des lampadaires…',.92);Promise.race([PRELOAD,new Promise(res=>setTimeout(res,30000))]).then(()=>Promise.race([BENCHP,new Promise(res=>setTimeout(res,2500))])).then(()=>requestAnimationFrame(()=>setTimeout(()=>{try{start(g.scene)}catch(err){bootHide();console.error(err);msg.style.opacity=1;msg.textContent='Erreur : '+err.message}},40)))},u=>{msg.textContent='Erreur de chargement : '+u;bootHide()},
@@ -2098,7 +2451,7 @@ let _mF=0,_mP=0,_mC=0,_mR=0,_mS=0;const _pn=()=>performance.now();
   if(MV.v>0){const sx=MV.dx*MV.v*dt,sz=MV.dz*MV.v*dt;if(canStand(P.x+sx,P.z))P.x+=sx;if(canStand(P.x,P.z+sz))P.z+=sz}
   P.y+=(groundAt(P.x,P.z)-P.y)*Math.min(1,12*dt);
   P.m.position.set(P.x,P.y,P.z);P.m.rotation.y=P.face;animate(P.m,dt,P.spd);if(DIAG){const a=_pn();if(window.PERSO)PERSO.update(P,dt);_mP=Math.max(_mP,_pn()-a)}else if(window.PERSO)PERSO.update(P,dt);
-  if(!INTERIORS.api.active)npcs.forEach(n=>updateNPC(n,dt));updateCam(dt,now);INTERIORS.api.frame(dt,now);
+  if(!INTERIORS.api.active)npcs.forEach(n=>updateNPC(n,dt));updateBirds(dt);updateCam(dt,now);INTERIORS.api.frame(dt,now);
   }
  else{return}
  todStep(dt,now);perfStep(raw,now);
