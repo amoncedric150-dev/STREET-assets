@@ -840,6 +840,32 @@ PERSO.update=function(P,dt){
   posture(k,dt*(1+4*wiS));   // 1) tout le corps à la verticale (penchement fixe)
   redresser(k)}catch(e){}  // 2) puis le buste
  // 3) pieds plantés à l'arrêt (IK) : seulement UNE FOIS l'Idle installé (les pieds ont alors rejoint naturellement leur position Idle, en suivant le fondu) ; relâché en douceur dès qu'on repart
+ // Ancrage horizontal doux en Idle : compense le balancement des hanches sur PERSO.model.position.x/z
+ // pour que le pied d'appui reste collé au goudron sans toucher aux os des genoux/chevilles (zéro bug).
+ try{
+  const wiA=A.idle?THREE.MathUtils.smoothstep(A.idle.getEffectiveWeight(),.65,.98):0;
+  if(wiA>0.01&&PERSO.os&&PERSO.os.fl&&PERSO.os.fr){
+   PERSO.model.position.x=0;PERSO.model.position.z=0;P.m.updateMatrixWorld(true);
+   const fl=PERSO.os.fl,fr=PERSO.os.fr;
+   fl.getWorldPosition(_rv);P.m.worldToLocal(_rv);
+   fr.getWorldPosition(_rw);P.m.worldToLocal(_rw);
+   // pied le plus bas = pied d'appui ; on ancre le milieu pondéré vers le pied posé
+   const wl=_rv.y<=_rw.y?0.75:0.25,wr=1-wl;
+   const fx=_rv.x*wl+_rw.x*wr,fz=_rv.z*wl+_rw.z*wr;
+   if(!PERSO._anc||wiA<.75){PERSO._anc={x:fx,z:fz}}
+   const dx=THREE.MathUtils.clamp(PERSO._anc.x-fx,-.12,.12)*wiA;
+   const dz=THREE.MathUtils.clamp(PERSO._anc.z-fz,-.12,.12)*wiA;
+   PERSO._ax=(PERSO._ax||0)+(dx-(PERSO._ax||0))*Math.min(1,14*dt);
+   PERSO._az=(PERSO._az||0)+(dz-(PERSO._az||0))*Math.min(1,14*dt);
+   PERSO.model.position.x=PERSO._ax;PERSO.model.position.z=PERSO._az;
+   P.m.updateMatrixWorld(true);
+  }else{
+   PERSO._anc=null;
+   PERSO._ax=(PERSO._ax||0)*(1-Math.min(1,12*dt));
+   PERSO._az=(PERSO._az||0)*(1-Math.min(1,12*dt));
+   PERSO.model.position.x=PERSO._ax;PERSO.model.position.z=PERSO._az;
+  }
+ }catch(e){}
  try{if(CFG.pinPieds){
   const wi=A.idle?A.idle.getEffectiveWeight():0;
   if(wi<.5)PERSO._pin=false;
