@@ -33,17 +33,18 @@ const CFG = {
   nHigh: 12,        // pigeons patrouilleurs en altitude
   n: 32,            // total (recalculé dans preload)
   groupMin: 3, groupMax: 5,
-  maxCrossings: 24, // carrefours sondés (les plus proches du joueur d'abord)
-  maxDetail: 6,     // pool de pigeons articulés complets (les plus proches, devant la caméra)
-  detailDist: 40,   // distance (m) sous laquelle le modèle articulé est autorisé
+  maxCrossings: 16, // carrefours sondés (les plus proches du joueur d'abord)
+  maxDetail: 4,     // pool de pigeons articulés complets (les plus proches, devant la caméra) : chacun = 8 appels de dessin
+  detailDist: 30,   // distance (m) sous laquelle le modèle articulé est autorisé
   vue: 160,         // distance max d'affichage des LOD (m)
   scale: 1.45,
   cruise: 7.5,      // vitesse de vol (m/s)
   volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs
   swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (= pas de la grille)
   gridR: 18,        // rayon (m) de la grille autour d'un carrefour
-  syncCross: 3,     // carrefours calculés immédiatement au spawn
-  sliceMs: 2, sliceGap: 80, // calcul de fond très léger : 2 ms toutes les 80 ms
+  syncCross: 1,     // carrefours calculés immédiatement au spawn (avant : 3 = gel au démarrage)
+  sliceMs: 2.5, sliceGap: 60, // calcul de fond très léger : 2,5 ms toutes les 60 ms (maintenant sans raycast, donc vraiment 2,5 ms)
+  binSize: 2,       // taille (m) des cases de la grille de triangles de trottoir / route
   minPlayer: 8,     // atterrissage interdit à moins de 8 m du joueur
   blobs: true,      // petites ombres "blob" (aucune ombre dynamique)
   texSize: 256,     // taille unique mobile (256 px) : pas de version ordinateur
@@ -85,7 +86,9 @@ function collectCityMeshes() {
     o.updateWorldMatrix(true, false);
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     _bx.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
-    const rec = { m: o, x0: _bx.min.x - .5, x1: _bx.max.x + .5, z0: _bx.min.z - .5, z1: _bx.max.z + .5 };
+    // mode de face (comme le Raycaster de three.js) : 0 = face avant, 1 = face arrière, 2 = double face
+    const mode = ms.some(m => m && m.side === THREE.DoubleSide) ? 2 : (ms.every(m => m && m.side === THREE.BackSide) ? 1 : 0);
+    const rec = { m: o, mode, x0: _bx.min.x - .5, x1: _bx.max.x + .5, z0: _bx.min.z - .5, z1: _bx.max.z + .5 };
     if (isSw) swMeshes.push(rec); else rdMeshes.push(rec);
   });
 }
@@ -108,8 +111,110 @@ function rayHitY(meshes, x, z, g) {
   return best;
 }
 
+/* ---------- SONDE RAPIDE (remplace les raycasts de la grille) ----------
+   AVANT : chaque case de la grille lançait 2 raycasts three.js contre les maillages de la ville (sans accélération :
+           three.js teste TOUS les triangles du maillage touché) -> des dizaines de milliers de raycasts = gel du jeu.
+   MAINTENANT : pour chaque carrefour, on extrait UNE fois (par petites tranches de temps) les triangles de trottoir et de
+           route qui sont dans sa zone, on les range dans une grille 2D de cases de 2 m, puis chaque « sonde verticale »
+           ne teste que les quelques triangles de sa case (même résultat que le raycast vers le bas : face dessus,
+           hauteur entre g-0.8 et g+1.6, la plus haute gagne). */
+function bbOverlap(rec, E) { return !(rec.x1 < E.x0 || rec.x0 > E.x1 || rec.z1 < E.z0 || rec.z0 > E.z1); }
+
+/* Extrait par tranches les triangles utiles. Renvoie true quand tout est extrait ET rangé (gr.tsw / gr.trd prêts). */
+function extractSlice(gr, deadline) {
+  const E = gr.ex, lists = [swMeshes, rdMeshes];
+  while (E.k < 2) {
+    const L = lists[E.k], out = E.out[E.k];
+    while (E.mi < L.length) {
+      const rec = L[E.mi];
+      if (!bbOverlap(rec, E)) { E.mi++; E.ti = 0; continue; }
+      const geo = rec.m.geometry, pa = geo && geo.attributes.position;
+      if (!pa) { E.mi++; E.ti = 0; continue; }
+      if (E.ti === 0) rec.m.updateWorldMatrix(true, false);
+      const e = rec.m.matrixWorld.elements, ix = geo.index ? geo.index.array : null;
+      const n = Math.floor((ix ? ix.length : pa.count) / 3);
+      const det = e[0] * (e[5] * e[10] - e[9] * e[6]) - e[4] * (e[1] * e[10] - e[9] * e[2]) + e[8] * (e[1] * e[6] - e[5] * e[2]);
+      const sg = det < 0 ? -1 : 1, mode = rec.mode;
+      const fast = !pa.isInterleavedBufferAttribute && !pa.normalized && Object.prototype.toString.call(pa.array) === '[object Float32Array]' && pa.itemSize >= 3;
+      const arr = pa.array, st = pa.itemSize, W = E.w;
+      let t = E.ti;
+      while (t < n) {
+        const i0 = ix ? ix[t * 3] : t * 3, i1 = ix ? ix[t * 3 + 1] : t * 3 + 1, i2 = ix ? ix[t * 3 + 2] : t * 3 + 2;
+        let x0, y0, z0, x1, y1, z1, x2, y2, z2;
+        if (fast) {
+          let o = i0 * st; x0 = arr[o]; y0 = arr[o + 1]; z0 = arr[o + 2];
+          o = i1 * st; x1 = arr[o]; y1 = arr[o + 1]; z1 = arr[o + 2];
+          o = i2 * st; x2 = arr[o]; y2 = arr[o + 1]; z2 = arr[o + 2];
+        } else {
+          x0 = pa.getX(i0); y0 = pa.getY(i0); z0 = pa.getZ(i0);
+          x1 = pa.getX(i1); y1 = pa.getY(i1); z1 = pa.getZ(i1);
+          x2 = pa.getX(i2); y2 = pa.getY(i2); z2 = pa.getZ(i2);
+        }
+        const ax = e[0] * x0 + e[4] * y0 + e[8] * z0 + e[12], ay = e[1] * x0 + e[5] * y0 + e[9] * z0 + e[13], az = e[2] * x0 + e[6] * y0 + e[10] * z0 + e[14];
+        const bx = e[0] * x1 + e[4] * y1 + e[8] * z1 + e[12], by = e[1] * x1 + e[5] * y1 + e[9] * z1 + e[13], bz = e[2] * x1 + e[6] * y1 + e[10] * z1 + e[14];
+        const cx = e[0] * x2 + e[4] * y2 + e[8] * z2 + e[12], cy = e[1] * x2 + e[5] * y2 + e[9] * z2 + e[13], cz = e[2] * x2 + e[6] * y2 + e[10] * z2 + e[14];
+        t++;
+        if (Math.max(ax, bx, cx) >= E.x0 && Math.min(ax, bx, cx) <= E.x1 && Math.max(az, bz, cz) >= E.z0 && Math.min(az, bz, cz) <= E.z1) {
+          const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);      // composante y de la normale (b-a)x(c-a)
+          if (Math.abs(ny) > 1e-9 && (mode === 2 || (mode === 0 ? ny * sg > 0 : ny * sg < 0))) out.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        }
+        if ((t & 255) === 0 && performance.now() > deadline) { E.ti = t; return false; }
+      }
+      E.mi++; E.ti = 0;
+    }
+    E.k++; E.mi = 0; E.ti = 0;
+  }
+  gr.tsw = binTris(E.out[0], gr); gr.trd = binTris(E.out[1], gr);
+  gr.ex = null; return true;
+}
+/* Range les triangles (9 flottants chacun) dans une grille 2D : chaque case liste les triangles qui la touchent. */
+function binTris(list, gr) {
+  const tri = new Float32Array(list), n = tri.length / 9, bs = CFG.binSize, x0 = gr.bx0, z0 = gr.bz0, nb = gr.nb;
+  const bins = new Array(nb * nb);
+  for (let k = 0; k < n; k++) {
+    const o = k * 9;
+    const mnx = Math.min(tri[o], tri[o + 3], tri[o + 6]), mxx = Math.max(tri[o], tri[o + 3], tri[o + 6]);
+    const mnz = Math.min(tri[o + 2], tri[o + 5], tri[o + 8]), mxz = Math.max(tri[o + 2], tri[o + 5], tri[o + 8]);
+    const i0 = Math.max(0, Math.floor((mnx - x0) / bs)), i1 = Math.min(nb - 1, Math.floor((mxx - x0) / bs));
+    const j0 = Math.max(0, Math.floor((mnz - z0) / bs)), j1 = Math.min(nb - 1, Math.floor((mxz - z0) / bs));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const c = j * nb + i; (bins[c] || (bins[c] = [])).push(k); }
+  }
+  return { tri, bins, x0, z0, nb, bs };
+}
+/* Sonde verticale : plus haute surface « face dessus » dont la hauteur est dans [g-0.8, g+1.6] ; -1e9 si rien. */
+function probe(S, x, z, g) {
+  if (!S) return -1e9;
+  const i = Math.floor((x - S.x0) / S.bs), j = Math.floor((z - S.z0) / S.bs);
+  if (i < 0 || j < 0 || i >= S.nb || j >= S.nb) return -1e9;
+  const lst = S.bins[j * S.nb + i]; if (!lst) return -1e9;
+  const T = S.tri, lo = g - 0.8, hi = g + 1.6, EPS = -1e-6;
+  let best = -1e9;
+  for (let q = 0; q < lst.length; q++) {
+    const o = lst[q] * 9;
+    const ax = T[o], ay = T[o + 1], az = T[o + 2], bx = T[o + 3], by = T[o + 4], bz = T[o + 5], cx = T[o + 6], cy = T[o + 7], cz = T[o + 8];
+    const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); if (d === 0) continue;
+    const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d;
+    const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+    const w = 1 - u - v;
+    if (u < EPS || v < EPS || w < EPS) continue;
+    const y = u * ay + v * by + w * cy;
+    if (y >= lo && y <= hi && y > best) best = y;
+  }
+  return best;
+}
+
 /* ---------- TROTTOIR STRICT ----------
-   swPoint : un point. NaN si : bâtiment / non marchable / pas de trottoir / goudron au même niveau ou au-dessus. */
+   swPoint : un point. NaN si : bâtiment / non marchable / pas de trottoir / goudron au même niveau ou au-dessus.
+   Version « grille » (sondes rapides, aucun raycast) : utilisée pour construire les grilles de carrefour. */
+function swPointG(gr, x, z) {
+  if (!okSpot(x, z)) return NaN;
+  const M = map(); if (!M) return NaN;
+  const ys = probe(gr.tsw, x, z, M.g);
+  if (ys < -1e8) return NaN;
+  if (probe(gr.trd, x, z, M.g) >= ys - 0.02) return NaN;
+  return ys;
+}
+/* Version raycast (lente) : seulement pour ANIMAUX.isSidewalk(x,z), appelée à la demande hors boucle. */
 function swPoint(x, z) {
   if (!okSpot(x, z)) return NaN;
   const M = map(); if (!M) return NaN;
@@ -137,12 +242,17 @@ function isSidewalk(x, z, samp) {
 function initGrid(cr) {
   const cs = CFG.swMargin, R = CFG.gridR, N = Math.ceil(2 * R / cs) + 1;
   const gr = { cs, N, R, x0: cr.x - R, z0: cr.z - R, pt: new Float32Array(N * N), seen: new Uint8Array(N * N),
-    good: new Uint8Array(N * N), gy: new Float32Array(N * N), idx: 0, done: false, samp: null };
+    good: new Uint8Array(N * N), gy: new Float32Array(N * N), idx: 0, done: false, samp: null,
+    tsw: null, trd: null };
+  // zone d'extraction des triangles (un peu plus large que la grille) + grille 2D de cases
+  const pad = 1.2, bs = CFG.binSize;
+  gr.bx0 = gr.x0 - pad; gr.bz0 = gr.z0 - pad; gr.nb = Math.ceil((2 * R + 2 * pad) / bs) + 1;
+  gr.ex = { k: 0, mi: 0, ti: 0, out: [[], []], w: 0, x0: gr.bx0, x1: gr.bx0 + gr.nb * bs, z0: gr.bz0, z1: gr.bz0 + gr.nb * bs };
   gr.samp = (x, z) => {
     const i = Math.round((x - gr.x0) / cs), j = Math.round((z - gr.z0) / cs);
     if (i < 0 || j < 0 || i >= N || j >= N) return NaN;
     const k = j * N + i;
-    if (!gr.seen[k]) { gr.seen[k] = 1; gr.pt[k] = swPoint(gr.x0 + i * cs, gr.z0 + j * cs); }
+    if (!gr.seen[k]) { gr.seen[k] = 1; gr.pt[k] = swPointG(gr, gr.x0 + i * cs, gr.z0 + j * cs); }
     return gr.pt[k];
   };
   cr.gr = gr;
@@ -150,6 +260,7 @@ function initGrid(cr) {
 function buildGridSlice(cr, deadline) {
   if (!cr.gr) initGrid(cr);
   const gr = cr.gr, N = gr.N, tot = N * N, R2 = gr.R * gr.R;
+  if (!gr.tsw && !extractSlice(gr, deadline)) return false;      // 1) extraction des triangles (par tranches)
   let n = 0;
   while (gr.idx < tot) {
     const k = gr.idx++, i = k % N, j = (k - i) / N;
@@ -165,6 +276,7 @@ function buildGridSlice(cr, deadline) {
 function finalizeGrid(cr) {
   const gr = cr.gr, N = gr.N, cs = gr.cs, K = 4, cand = [];
   gr.pt = null; gr.seen = null; gr.samp = null; gr.done = true;
+  gr.tsw = null; gr.trd = null; gr.ex = null;      // libère la mémoire des triangles (inutiles une fois la grille calculée)
   for (let j = K; j < N - K; j += 2) for (let i = K; i < N - K; i += 2) {
     if (!gr.good[j * N + i]) continue;
     const x = gr.x0 + i * cs, z = gr.z0 + j * cs, d = Math.hypot(x - cr.x, z - cr.z);
@@ -203,7 +315,7 @@ const gridY = (cr, x, z) => { const k = gridK(cr, x, z); return (k >= 0 && cr.gr
 /* calcul de fond : 4 ms toutes les 40 ms (hors update) */
 function pumpGrids() {
   pumpTimer = 0;
-  if (perfLvl >= 6) { pumpTimer = setTimeout(pumpGrids, 400); return; }
+  if (perfLvl >= 4) { pumpTimer = setTimeout(pumpGrids, 500); return; }   // jeu en difficulté : le calcul de fond attend
   const dl = performance.now() + CFG.sliceMs;
   while (gridCursor < crossings.length && performance.now() < dl) {
     const cr = crossings[gridCursor];
@@ -308,12 +420,13 @@ function wingUV(s, x, z) {
 }
 
 function Mesher() {
-  const Pp = [], Nn = [], Cc = [], Uv = [];
+  const Pp = [], Nn = [], Cc = [], Uv = [], Ii = [];   // Ii : index (géométrie INDEXÉE = 3× moins de sommets à traiter)
+  let vc = 0;
   const api = {
     ell(rx, ry, rz, ox, oy, oz, col, o) {
       o = o || {};
       const ws = o.ws || 9, hs = o.hs || 6, rot = o.rotX || 0, cs = Math.cos(rot), sn = Math.sin(rot);
-      const g = new THREE.SphereGeometry(1, ws, hs).toNonIndexed(), pa = g.attributes.position, ta = g.attributes.uv;
+      const g = new THREE.SphereGeometry(1, ws, hs), pa = g.attributes.position, ta = g.attributes.uv, gi = g.index.array, base = vc;
       for (let i = 0; i < pa.count; i++) {
         const ux = pa.getX(i), uy = pa.getY(i), uz = pa.getZ(i);
         let px = ux * rx, py = uy * ry, pz = uz * rz;
@@ -327,6 +440,8 @@ function Mesher() {
         Pp.push(px + ox, py + oy, pz + oz); Nn.push(nx, ny, nz); Cc.push(c[0], c[1], c[2]);
         const t2 = uvOf(o.uv, ta.getX(i), ta.getY(i)); Uv.push(t2[0], t2[1]);
       }
+      for (let i = 0; i < gi.length; i++) Ii.push(gi[i] + base);
+      vc += pa.count;
       g.dispose();
     },
     tri(a, b, c, ca, cb, cc, uvs) {
@@ -338,6 +453,7 @@ function Mesher() {
         Pp.push(q[0][0], q[0][1], q[0][2]); Nn.push(nx, ny, nz); Cc.push(q[1][0], q[1][1], q[1][2]);
         const t2 = wingUV(uvs, q[0][0], q[0][2]); Uv.push(t2[0], t2[1]);
       });
+      Ii.push(vc, vc + 1, vc + 2); vc += 3;
     },
     build() {
       const g = new THREE.BufferGeometry();
@@ -345,6 +461,7 @@ function Mesher() {
       g.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(Uv, 2));
+      g.setIndex(vc > 65535 ? new THREE.Uint32BufferAttribute(Ii, 1) : new THREE.Uint16BufferAttribute(Ii, 1));
       g.computeBoundingSphere();
       return g;
     }
@@ -371,31 +488,31 @@ function buildGeometry(sp) {
     let c = mix(cBelly, cBack, sstep(-.55, .45, uy));
     if (uz < -.45) c = mix(c, cRump, sstep(-.45, -.85, uz) * .85);
     return c;
-  }, { ws: 12, hs: 9, uv: U('body') });
+  }, { ws: 10, hs: 7, uv: U('body') });
   m.ell(.058, .064, .066, 0, by(.135), .07, T ? sh(1) : (ux, uy, uz) => {
     const s = mix(cGreen, cPurple, clamp(.5 + ux * .6 + uy * .4, 0, 1));
     return mix(mix(cBelly, cBack, .4), s, sstep(-.1, .5, uy) * .9);
-  }, { ws: 11, hs: 8, uv: U('chest') });
+  }, { ws: 9, hs: 6, uv: U('chest') });
   m.ell(.032, .052, .034, 0, by(.185), .098, T ? sh(1) : (ux, uy, uz) => {
     const s = mix(cGreen, cPurple, clamp(.5 + ux * .7 - uy * .3, 0, 1));
     return mix(cBack, s, .85);
-  }, { ws: 9, hs: 7, rotX: -.35, uv: U('neck') });
+  }, { ws: 7, hs: 5, rotX: -.35, uv: U('neck') });
   m.ell(.042, .009, .078, 0, by(.108), -.158, T ? (ux, uy, uz) => sh(uz < -.2 ? lerp(.85, .5, sstep(-.2, -.9, uz)) : .85)
-    : (ux, uy, uz) => (uz < -.2 ? mix(cSlate, cTip, sstep(-.2, -.9, uz)) : cSlate), { ws: 8, hs: 4, rotX: -.1, uv: U('tail') });
+    : (ux, uy, uz) => (uz < -.2 ? mix(cSlate, cTip, sstep(-.2, -.9, uz)) : cSlate), { ws: 6, hs: 3, rotX: -.1, uv: U('tail') });
   const body = m.build();
 
   m = Mesher();   // tête (texturée)
   m.ell(.03, .03, .034, 0, .022, .02, T ? (ux, uy, uz) => sh(lerp(1, .9, sstep(0, .8, uy)))
-    : (ux, uy, uz) => mix(cHead, cHeadTop, sstep(0, .8, uy)), { ws: 10, hs: 8, uv: U('head') });
+    : (ux, uy, uz) => mix(cHead, cHeadTop, sstep(0, .8, uy)), { ws: 8, hs: 6, uv: U('head') });
   const head = m.build();
 
   m = Mesher();   // visage : yeux, cire, bec (jamais texturés)
   for (const s of [1, -1]) {
-    m.ell(.009, .009, .009, s * .023, .03, .028, hx(0xe0732a), { ws: 6, hs: 4 });
-    m.ell(.0048, .0048, .0048, s * .029, .03, .03, hx(0x101012), { ws: 5, hs: 3 });
+    m.ell(.009, .009, .009, s * .023, .03, .028, hx(0xe0732a), { ws: 5, hs: 3 });
+    m.ell(.0048, .0048, .0048, s * .029, .03, .03, hx(0x101012), { ws: 4, hs: 3 });
   }
-  m.ell(.011, .009, .01, 0, .025, .047, hx(0xf0f0f0), { ws: 6, hs: 4 });
-  m.ell(.0085, .0075, .021, 0, .02, .064, hx(0x45464c), { ws: 6, hs: 4 });
+  m.ell(.011, .009, .01, 0, .025, .047, hx(0xf0f0f0), { ws: 5, hs: 3 });
+  m.ell(.0085, .0075, .021, 0, .02, .064, hx(0x45464c), { ws: 5, hs: 3 });
   const face = m.build();
 
   m = Mesher();   // aile
@@ -413,8 +530,8 @@ function buildGeometry(sp) {
 
   m = Mesher();   // pattes
   const cLeg = hx(0xb4505f);
-  m.ell(.0065, .05, .0065, 0, -.05, 0, cLeg, { ws: 5, hs: 3 });
-  m.ell(.017, .0045, .026, 0, -.097, .013, hx(0x9c4452), { ws: 6, hs: 3 });
+  m.ell(.0065, .05, .0065, 0, -.05, 0, cLeg, { ws: 4, hs: 3 });
+  m.ell(.017, .0045, .026, 0, -.097, .013, hx(0x9c4452), { ws: 5, hs: 3 });
   const leg = m.build();
 
   return { body, head, face, wing, leg };
@@ -447,7 +564,7 @@ function spUV(sp) {
 function loadSpeciesTex(sp, S) {
   return new Promise(res => {
     let done = false;
-    const img = new Image(); img.crossOrigin = 'anonymous';
+    const img = new Image(); img.crossOrigin = 'anonymous'; try { img.decoding = 'async'; } catch (e) { }
     const fin = ok => {
       if (done) return; done = true;
       img.onload = img.onerror = null;
@@ -534,11 +651,15 @@ function lodGeo(avecAiles) {
   return g;
 }
 function buildLOD() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const mk = (g, nom) => {
+    // un matériau PAR InstancedMesh : avant, les deux partageaient le même et three.js le « rebasculait » (avec/sans couleur d'instance)
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const im = new THREE.InstancedMesh(g, mat, CFG.n);
     im.name = nom; im.frustumCulled = false; im.castShadow = false; im.receiveShadow = false;
-    im.userData.noCast = true; im.count = 0; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.userData.noCast = true; im.userData.noLamp = true; im.count = 0; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // couleur d'instance créée dès le départ : le shader est compilé UNE fois (préchauffage du personnage) et plus jamais en plein jeu
+    im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CFG.n * 3).fill(1), 3);
+    im.instanceColor.setUsage(THREE.DynamicDrawUsage);
     grp.add(im); return im;
   };
   lodFly = mk(lodGeo(true), 'Pigeons_LOD_vol');
@@ -563,7 +684,7 @@ function makeRig() {
   lL.position.set(.028, .095, 0); lR.position.set(-.028, .095, 0); root.add(lL, lR);
   root.traverse(o => { o.userData.noCast = true; o.userData.noLamp = true; o.castShadow = false; o.receiveShadow = false; });
   const blob = new THREE.Mesh(BLOBG, BLOBM); blob.renderOrder = 3; blob.frustumCulled = false;
-  blob.userData.decal = true; blob.userData.noCast = true; blob.castShadow = false;
+  blob.userData.decal = true; blob.userData.noCast = true; blob.userData.noLamp = true; blob.castShadow = false;
   root.visible = false; blob.visible = false;
   grp.add(root, blob);
   return { sp: 0, vr: 0, root, bodyG, mBody, mHead, mFace, wL, wR, lL, lR, blob };
@@ -1141,7 +1262,7 @@ const API = {
     }
     detBuf.length = nd;
     if (nd > CFG.maxDetail) detBuf.sort(byDist);
-    const capDet = perfLvl >= 5 ? 0 : (perfLvl >= 3 ? Math.min(3, rigs.length) : rigs.length);
+    const capDet = perfLvl >= 4 ? 0 : (perfLvl >= 3 ? Math.min(2, rigs.length) : (perfLvl >= 2 ? Math.min(3, rigs.length) : rigs.length));   // le gouverneur de FPS d'index.html réduit les oiseaux détaillés en premier
     const mDet = Math.min(nd, capDet);
     for (let i = 0; i < mDet; i++) {
       const b = detBuf[i], rg = rigs[i];
@@ -1169,7 +1290,7 @@ const API = {
     if (lodFly) { lodFly.count = nf; if (nf) { lodFly.instanceMatrix.needsUpdate = true; if (lodFly.instanceColor) lodFly.instanceColor.needsUpdate = true; } }
     if (lodGnd) { lodGnd.count = ng; if (ng) { lodGnd.instanceMatrix.needsUpdate = true; if (lodGnd.instanceColor) lodGnd.instanceColor.needsUpdate = true; } }
   },
-  setPerfLevel(l) { perfLvl = l | 0; },
+  setPerfLevel(l) { perfLvl = l | 0; },        // appelé par index.html (perfApply) : 0 = tout / 3 = 3 oiseaux détaillés / 5 = LOD seulement
   isSidewalk(x, z) { return isSidewalk(x, z); },   // utilisable à la demande (hors boucle)
   debug() {
     const c = {}; let hf = 0, circ = 0, wait = 0;

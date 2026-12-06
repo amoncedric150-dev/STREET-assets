@@ -63,7 +63,7 @@ button{background:#000a;color:#fff;border:1px solid #fff4;border-radius:10px;pad
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="Perso.js?v=42"></script>
-<script src="Animaux.js?v=2"></script>
+<script src="Animaux.js?v=3"></script>
 <script>/* sécurité : si un fichier des intérieurs manque, la ville continue de fonctionner normalement */
 if(!(window.INTERIORS&&INTERIORS.api&&INTERIORS.api.attach)){console.warn("[INTERIORS] fichiers manquants : intérieurs désactivés");window.INTERIORS={api:{active:false,k:1,floorY:0,frame(){},light(){},camMin:1.1,attach(){},canStand(){return true},camHit(){return false}}}}</script>
 <script>
@@ -888,7 +888,7 @@ $('in').onclick=()=>{if(!sel||!sel.name){ii.textContent='Cet objet n\'a pas de n
 $('im').onclick=()=>{if(!sel)return;const ms=[].concat(sel.material),out=[];wrap.traverse(c=>{if(c.isMesh&&visChain(c)&&[].concat(c.material).some(x=>ms.includes(x)))out.push(c)});applyHide(out,'MATÉRIAU : "'+matNames(sel)+'"')};
 $('iu').onclick=()=>{const a=hid.pop();if(!a){ii.textContent='Rien à annuler.';return}a.forEach(n=>n.visible=true);hidLog.pop();ii.textContent='Annulé ('+a.length+' objet(s) remis).';rebuild()};
 $('il').onclick=()=>{const t=hidLog.length?hidLog.join('\n'):'(aucun objet masqué)';it.style.display='block';it.value=t;it.select();try{navigator.clipboard.writeText(t)}catch(e){}};
-$('il2').onclick=()=>{if(!sel||!sel.name){ii.textContent='Touche d\'abord un objet qui a un nom.';return}LAMPNAMES.add(sel.name);saveTags();const how=buildLights();collectBirdPerches();trySpawnBirds();ii.textContent='Lampe : « '+sel.name+' » → '+LAMPS.length+' lampadaires ('+how+')'};
+$('il2').onclick=()=>{if(!sel||!sel.name){ii.textContent='Touche d\'abord un objet qui a un nom.';return}LAMPNAMES.add(sel.name);saveTags();const how=buildLights();ii.textContent='Lampe : « '+sel.name+' » → '+LAMPS.length+' lampadaires ('+how+')'};
 $('iw').onclick=()=>{if(!sel)return;let n=0;[].concat(sel.material).forEach(m=>{if(m&&m.isMeshStandardMaterial){patchWindows(m,!m.map);if(m.name)WINMATS.add(m.name);const U=m.userData.winU;if(U&&m.map&&U.uMode.value===0&&MASKS.has(m.map.image)&&!MASKS.get(m.map.image).count)U.uMode.value=2;n++}});saveTags();ii.textContent='Fenêtres : matériau '+matNames(sel)+' → lumière la nuit ('+n+')'};
 $('ic').onclick=()=>{if(!sel)return;const txt=sel.name||'(sans nom)';if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(()=>{$('ic').textContent='Copié ✓';setTimeout(()=>$('ic').textContent='Copier',1500)}).catch(()=>{it.style.display='block';it.value=ii.textContent;it.select()})}else{it.style.display='block';it.value=ii.textContent;it.select()}};
 $('bi').onclick=()=>{if(!INSPECT_UI){inspOn=false;ip.style.display='none';if(selBox)selBox.visible=false;return}inspOn=!inspOn;ip.style.display=inspOn?'block':'none';$('bi').textContent=inspOn?'Inspecter ✓':'Inspecter';if(!inspOn&&selBox)selBox.visible=false};
@@ -2073,7 +2073,7 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,1.15); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:IS_MOBILE?1:0,ema:0,cool:0,warm:performance.now()/1000+4},PERF_K=[1,.9,.8,.7,.6,.52],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl,pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?500:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[90,78,68,58,50,42][l]}catch(_){}try{LOD_D=[165,145,125,110,95,82][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=IS_MOBILE?500:PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl;try{if(window.ANIMAUX&&ANIMAUX.setPerfLevel)ANIMAUX.setPerfLevel(l)}catch(_){}const pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?500:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[90,78,68,58,50,42][l]}catch(_){}try{LOD_D=[165,145,125,110,95,82][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=IS_MOBILE?500:PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
