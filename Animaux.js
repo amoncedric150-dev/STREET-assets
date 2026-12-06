@@ -1,10 +1,16 @@
 /* =====================================================================
-   Animaux.js — pigeons PROCÉDURAUX améliorés (trottoirs stricts, carrefours, vol en altitude, LOD)
+   Animaux.js — pigeons PROCÉDURAUX (trottoirs stricts, groupes aux carrefours, vol en altitude, LOD mobile)
    API attendue par index.html :
      ANIMAUX.preload(ctx)  -> Promise
      ANIMAUX.onSpawn()
      ANIMAUX.update(dt)
-   Réglages rapides dans l'URL :  ?oiseaux=0  (aucun)   ?oiseaux=40  (nombre)
+   Réglages rapides dans l'URL :  ?oiseaux=0  (aucun)   ?oiseaux=60  (nombre total)   ?plumage=0  (sans texture)
+
+   Principes :
+   - isSidewalk(x,z) = raycast vers le bas (trottoir valide, pas de goudron au même niveau ou au-dessus,
+     hors bâtiment, MAP.walk==1) + même test sur 4 points à ±0.55 m. Il est évalué HORS de update()
+     (au spawn puis en tâche de fond par petites tranches) et mémorisé dans une grille par carrefour.
+   - update() ne fait AUCUN raycast : il ne lit que ces grilles (gridOK / gridY).
    ===================================================================== */
 (function () {
 'use strict';
@@ -23,24 +29,35 @@ const NOB = -1e8;                       // topAt() < NOB  => pas de bâtiment à
 
 /* ------------------------------ réglages ------------------------------ */
 const CFG = {
-  n: 44,            // nombre total de pigeons (réparti aux carrefours + vol en altitude)
-  highFrac: 0.30,   // part des pigeons en vol haut dans toute la ville
-  maxCrossings: 36, // nombre max de carrefours peuplés
-  maxDetail: 16,    // max de pigeons articulés proches affichés en même temps (les autres = LOD 1 draw call)
-  detailDist: 70,   // distance (m) sous laquelle le pigeon complet articulé est affiché
-  vue: 220,         // distance max d'affichage des LOD (m)
-  scale: 1.45,      // taille lisible sur mobile
+  nGround: 40,      // pigeons posés (en groupes de 3 à 5 sur les coins de trottoir)
+  nHigh: 22,        // pigeons patrouilleurs en altitude
+  n: 62,            // total (recalculé dans preload)
+  groupMin: 3, groupMax: 5,
+  maxCrossings: 36, // carrefours sondés (les plus proches du joueur d'abord)
+  maxDetail: 14,    // max de pigeons articulés complets (les plus proches, devant la caméra)
+  detailDist: 60,   // distance (m) sous laquelle le modèle articulé est autorisé
+  vue: 200,         // distance max d'affichage des LOD (m)
+  scale: 1.45,
   cruise: 7.5,      // vitesse de vol (m/s)
-  volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs en ville
-  swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (loin de la bordure et du goudron)
-  spawnMin: 5, spawnMax: 42
+  volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs
+  swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (= pas de la grille)
+  gridR: 18,        // rayon (m) de la grille autour d'un carrefour
+  syncCross: 3,     // carrefours calculés immédiatement au spawn
+  sliceMs: 4, sliceGap: 40, // calcul de fond : 4 ms toutes les 40 ms
+  minPlayer: 8,     // atterrissage interdit à moins de 8 m du joueur
+  blobs: true,      // petites ombres "blob" (aucune ombre dynamique)
+  texBase: 'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/Animaux/',  // photos de plumage (R2)
+  texGain: 1.5,     // éclaircit l'albédo des photos (plumage trop sombre en jeu -> monte à 1.8 ; trop clair -> 1.2)
+  useTex: true      // ?plumage=0 dans l'URL = couleurs unies d'origine
 };
 
 /* ------------------------------ état global ------------------------------ */
 let C = null, P = null, grp = null, G = null, MATS = null, BLOBG = null, BLOBM = null;
-let lodFly = null, lodGnd = null;
-let birds = [], spawned = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
-let swMeshes = [], rdMeshes = [], crossings = [], crossCursor = 0, swPerches = [];
+let lodFly = null, lodGnd = null, GY = 0;
+let birds = [], spawned = false, spawning = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
+let swMeshes = [], rdMeshes = [], crossings = [], patrolPts = [], allGroups = [], pending = [];
+let gridCursor = 0, pumpTimer = 0, fallbackIdx = 0;
+const detBuf = [];
 const _v = new THREE.Vector3(), _cp = new THREE.Vector3(), _cd = new THREE.Vector3();
 const _rc = new THREE.Raycaster(), _ro = new THREE.Vector3(), _rd = new THREE.Vector3(0, -1, 0);
 const _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _m4 = new THREE.Matrix4(), _s3 = new THREE.Vector3(), _p3 = new THREE.Vector3();
@@ -48,9 +65,9 @@ const SW_MAT_RE = /side_?walks?/i, RD_MAT_RE = /^CityGen_?Streets$/i;
 
 /* ------------------------------ accès au monde ------------------------------ */
 const map = () => { try { return C.getMap(); } catch (e) { return null; } };
-const stand = (x, z) => { try { return !!C.canStand(x, z); } catch (e) { return true; } };
+const stand = (x, z) => { try { return !!C.canStand(x, z); } catch (e) { return true; } };   // MAP.walk == 1
 const top = (x, z) => { try { const t = C.topAt(x, z); return isFinite(t) ? t : -1e9; } catch (e) { return -1e9; } };
-const free = (x, z) => top(x, z) < NOB;
+const free = (x, z) => top(x, z) < NOB;                                                       // hors bâtiment
 const okSpot = (x, z) => stand(x, z) && free(x, z);
 
 function collectCityMeshes() {
@@ -77,42 +94,120 @@ function rayHitY(meshes, x, z, g) {
   return best;
 }
 
-// Retourne la hauteur exacte du trottoir si (x,z) est STRICTEMENT sur un trottoir (loin du goudron), sinon null
-function probeSidewalk(x, z) {
-  if (!okSpot(x, z)) return null;
-  const M = map(); if (!M) return null;
-  if (!swMeshes.length) return null; // sans maillage trottoir identifié, on ne pose pas sur le goudron
-  const g = M.g;
-  const ySw = rayHitY(swMeshes, x, z, g);
-  if (ySw < -1e8) return null;
-  const yRd = rayHitY(rdMeshes, x, z, g);
-  if (yRd >= ySw - 0.02) return null;
-  const m = CFG.swMargin;
-  if (m > 0) {
-    const offs = [[m, 0], [-m, 0], [0, m], [0, -m]];
-    for (let i = 0; i < 4; i++) {
-      const px = x + offs[i][0], pz = z + offs[i][1];
-      if (!okSpot(px, pz)) return null;
-      const ys = rayHitY(swMeshes, px, pz, g);
-      if (ys < -1e8 || Math.abs(ys - ySw) > 0.18) return null;
-      const yr = rayHitY(rdMeshes, px, pz, g);
-      if (yr >= ys - 0.02) return null;
-    }
+/* ---------- TROTTOIR STRICT ----------
+   swPoint : un point. NaN si : bâtiment / non marchable / pas de trottoir / goudron au même niveau ou au-dessus. */
+function swPoint(x, z) {
+  if (!okSpot(x, z)) return NaN;
+  const M = map(); if (!M) return NaN;
+  const ys = rayHitY(swMeshes, x, z, M.g);
+  if (ys < -1e8) return NaN;
+  if (rayHitY(rdMeshes, x, z, M.g) >= ys - 0.02) return NaN;
+  return ys;
+}
+/* isSidewalk : point + 4 points à ±swMargin (évite les bordures). Hauteur trouvée dans swY.
+   `samp` (optionnel) = fonction d'échantillonnage mémorisée (utilisée par la grille). */
+let swY = 0;
+function isSidewalk(x, z, samp) {
+  if (!swMeshes.length) return false;               // sans trottoir identifié : jamais de pose
+  samp = samp || swPoint;
+  const y = samp(x, z); if (y !== y) return false;
+  const m = CFG.swMargin, ox = [m, -m, 0, 0], oz = [0, 0, m, -m];
+  for (let i = 0; i < 4; i++) {
+    const yy = samp(x + ox[i], z + oz[i]);
+    if (yy !== yy || Math.abs(yy - y) > .18) return false;
   }
-  return ySw;
+  swY = y; return true;
 }
 
-function groundAcc(x, z) { try { const y = C.groundAt(x, z); return isFinite(y) ? y : null; } catch (e) { return null; } }
+/* ---------- Grille de trottoir par carrefour (cache : update() ne raycast jamais) ---------- */
+function initGrid(cr) {
+  const cs = CFG.swMargin, R = CFG.gridR, N = Math.ceil(2 * R / cs) + 1;
+  const gr = { cs, N, R, x0: cr.x - R, z0: cr.z - R, pt: new Float32Array(N * N), seen: new Uint8Array(N * N),
+    good: new Uint8Array(N * N), gy: new Float32Array(N * N), idx: 0, done: false, samp: null };
+  gr.samp = (x, z) => {
+    const i = Math.round((x - gr.x0) / cs), j = Math.round((z - gr.z0) / cs);
+    if (i < 0 || j < 0 || i >= N || j >= N) return NaN;
+    const k = j * N + i;
+    if (!gr.seen[k]) { gr.seen[k] = 1; gr.pt[k] = swPoint(gr.x0 + i * cs, gr.z0 + j * cs); }
+    return gr.pt[k];
+  };
+  cr.gr = gr;
+}
+function buildGridSlice(cr, deadline) {
+  if (!cr.gr) initGrid(cr);
+  const gr = cr.gr, N = gr.N, tot = N * N, R2 = gr.R * gr.R;
+  let n = 0;
+  while (gr.idx < tot) {
+    const k = gr.idx++, i = k % N, j = (k - i) / N;
+    const x = gr.x0 + i * gr.cs, z = gr.z0 + j * gr.cs, dx = x - cr.x, dz = z - cr.z;
+    if (dx * dx + dz * dz <= R2 && isSidewalk(x, z, gr.samp)) { gr.good[k] = 1; gr.gy[k] = swY; }
+    if ((++n & 15) === 0 && performance.now() > deadline) break;
+  }
+  if (gr.idx < tot) return false;
+  finalizeGrid(cr);
+  return true;
+}
+/* Coins de trottoir = zones larges de trottoir proches du carrefour (jusqu'à 4 groupes par carrefour) */
+function finalizeGrid(cr) {
+  const gr = cr.gr, N = gr.N, cs = gr.cs, K = 4, cand = [];
+  gr.pt = null; gr.seen = null; gr.samp = null; gr.done = true;
+  for (let j = K; j < N - K; j += 2) for (let i = K; i < N - K; i += 2) {
+    if (!gr.good[j * N + i]) continue;
+    const x = gr.x0 + i * cs, z = gr.z0 + j * cs, d = Math.hypot(x - cr.x, z - cr.z);
+    if (d < 6 || d > gr.R - 3) continue;
+    let c = 0;
+    for (let b = -K; b <= K; b++) for (let a = -K; a <= K; a++) if (a * a + b * b <= K * K && gr.good[(j + b) * N + i + a]) c++;
+    if (c >= 16) cand.push({ i, j, x, z, y: gr.gy[j * N + i], s: c - .25 * d });
+  }
+  cand.sort((p, q) => q.s - p.s);
+  const sel = [];
+  for (const c of cand) {
+    if (sel.length >= 4) break;
+    let ok = true; for (const s of sel) if (Math.hypot(s.x - c.x, s.z - c.z) < 8) { ok = false; break; }
+    if (ok) sel.push(c);
+  }
+  cr.groups = sel.map(c => {
+    const cells = [], KK = 5;
+    for (let b = -KK; b <= KK; b++) for (let a = -KK; a <= KK; a++) {
+      const ii = c.i + a, jj = c.j + b;
+      if (ii < 0 || jj < 0 || ii >= N || jj >= N || a * a + b * b > KK * KK || !gr.good[jj * N + ii]) continue;
+      cells.push(gr.x0 + ii * cs, gr.z0 + jj * cs, gr.gy[jj * N + ii]);
+    }
+    const g = { x: c.x, z: c.z, y: c.y, cr, cells: new Float32Array(cells) };
+    allGroups.push(g); return g;
+  });
+  cr.ready = true;
+}
+function gridK(cr, x, z) {
+  const g = cr && cr.gr; if (!g || !g.done) return -1;
+  const i = Math.round((x - g.x0) / g.cs), j = Math.round((z - g.z0) / g.cs);
+  return (i < 0 || j < 0 || i >= g.N || j >= g.N) ? -1 : j * g.N + i;
+}
+const gridOK = (cr, x, z) => { const k = gridK(cr, x, z); return k >= 0 && cr.gr.good[k] === 1; };
+const gridY = (cr, x, z) => { const k = gridK(cr, x, z); return (k >= 0 && cr.gr.good[k]) ? cr.gr.gy[k] : NaN; };
+
+/* calcul de fond : 4 ms toutes les 40 ms (hors update) */
+function pumpGrids() {
+  pumpTimer = 0;
+  const dl = performance.now() + CFG.sliceMs;
+  while (gridCursor < crossings.length && performance.now() < dl) {
+    const cr = crossings[gridCursor];
+    if (cr.ready || buildGridSlice(cr, dl)) gridCursor++;
+  }
+  if (gridCursor < crossings.length) pumpTimer = setTimeout(pumpGrids, CFG.sliceGap);
+}
+
+/* ------------------------------ sol ------------------------------ */
 function ghAt(x, z) {
   const M = map(); if (!M || !M.GH) return null;
   let k = -1; try { k = C.cellAt(x, z); } catch (e) { return null; }
   if (k < 0) return null;
   const v = M.GH[k]; return (v === undefined || !isFinite(v)) ? null : v;
 }
-function measureGround(b, x, z, exactY) {
-  const acc = exactY != null ? exactY : groundAcc(x, z), gh = ghAt(x, z), M = map();
-  b.gy0 = acc != null ? acc : (M && isFinite(M.g) ? M.g : (b.gy0 || 0));
-  b.gOff = (acc != null && gh != null) ? clamp(acc - gh, -3, 3) : 0;
+function measureGround(b, x, z, exactY) {      // exactY (hauteur de trottoir de la grille) : aucun raycast
+  const gh = ghAt(x, z), M = map();
+  b.gy0 = exactY != null ? exactY : (M && isFinite(M.g) ? M.g : (b.gy0 || 0));
+  b.gOff = (exactY != null && gh != null) ? clamp(exactY - gh, -3, 3) : 0;
   b.gy = b.gy0;
   return b.gy0;
 }
@@ -130,6 +225,7 @@ function pathClear(x0, z0, x1, z1) {
   return true;
 }
 
+/* ------------------------------ détection des carrefours ------------------------------ */
 /* ------------------------------ détection des carrefours ------------------------------ */
 function findCityCrossings(M) {
   const out = []; if (!M || M.free || !M.walk) return out;
@@ -167,47 +263,42 @@ function findCityCrossings(M) {
     } else {
       for (const p of cells) { const i = p % D, j = (p - i) / D; let ok = true; for (const q of pk) { const dx = i - q[0], dz = j - q[1]; if (dx * dx + dz * dz < sp * sp) { ok = false; break; } } if (ok) pk.push([i, j]); }
     }
-    pk.forEach(q => out.push({ x: M.x0 + (q[0] + .5) * cd, z: M.z0 - (q[1] + .5) * cd, spots: [], probed: false }));
+    pk.forEach(q => out.push({ x: M.x0 + (q[0] + .5) * cd, z: M.z0 - (q[1] + .5) * cd, groups: [], ready: false, gr: null, nPlans: 0, planned: false }));
   }
   return out;
 }
 
-function probeCrossingSidewalks(cr) {
-  if (cr.probed) return cr.spots;
-  cr.probed = true;
-  const radii = [9, 13, 17, 22], pts = cr.spots;
-  for (let a = 0; a < 16 && pts.length < 4; a++) {
-    const ang = (a / 16) * TAU + 0.2, ca = Math.cos(ang), sa = Math.sin(ang);
-    for (let r = 0; r < radii.length; r++) {
-      const x = cr.x + ca * radii[r], z = cr.z + sa * radii[r];
-      const y = probeSidewalk(x, z);
-      if (y !== null) {
-        let ok = true;
-        for (let i = 0; i < pts.length; i++) { if (Math.hypot(pts[i].x - x, pts[i].z - z) < 3.8) { ok = false; break; } }
-        if (ok) {
-          const sp = { x, y, z, home: cr };
-          pts.push(sp); swPerches.push(sp); break;
-        }
-      }
-    }
-  }
-  return pts;
-}
-
 /* =====================================================================
-   Géométrie procédurale : on fusionne des ellipsoïdes colorés par sommet
+   Géométrie procédurale : ellipsoïdes fusionnés (couleurs par sommet + UV pour le plumage)
    ===================================================================== */
 const _c = new THREE.Color();
 const hx = h => { _c.setHex(h); return [_c.r, _c.g, _c.b]; };
 const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const sh = l => [l, l, l];
+
+/* UV d'une sphère (u,v) vers une zone de planche (r = [x0,y0,x1,y1] en pixels relatifs, origine en haut)
+   ou vers une texture répétable (rep). La planche est lue en miroir gauche/droite : pas de couture sur le dos. */
+function uvOf(s, u, v) {
+  if (!s) return [.5, .5];
+  if (s.m === 'tile') return [u * s.rep[0], v * s.rep[1]];
+  const d = Math.abs(frac(u + .25) - .5), r = s.r;
+  return [r[0] + (r[2] - r[0]) * (.5 + d), 1 - (r[1] + (1 - v) * (r[3] - r[1]))];
+}
+/* UV planaire de l'aile (x = envergure 0..0.215, z = corde +0.045..-0.145) */
+function wingUV(s, x, z) {
+  if (!s) return [.5, .5];
+  if (s.m === 'tile') return [x / .25, (.045 - z) / .25];
+  const r = s.r, tx = clamp(x / .215, 0, 1), tz = clamp((.045 - z) / .19, 0, 1);
+  return [r[0] + tx * (r[2] - r[0]), 1 - (r[1] + tz * (r[3] - r[1]))];
+}
 
 function Mesher() {
-  const Pp = [], Nn = [], Cc = [];
+  const Pp = [], Nn = [], Cc = [], Uv = [];
   const api = {
     ell(rx, ry, rz, ox, oy, oz, col, o) {
       o = o || {};
       const ws = o.ws || 9, hs = o.hs || 6, rot = o.rotX || 0, cs = Math.cos(rot), sn = Math.sin(rot);
-      const g = new THREE.SphereGeometry(1, ws, hs).toNonIndexed(), pa = g.attributes.position;
+      const g = new THREE.SphereGeometry(1, ws, hs).toNonIndexed(), pa = g.attributes.position, ta = g.attributes.uv;
       for (let i = 0; i < pa.count; i++) {
         const ux = pa.getX(i), uy = pa.getY(i), uz = pa.getZ(i);
         let px = ux * rx, py = uy * ry, pz = uz * rz;
@@ -219,16 +310,18 @@ function Mesher() {
         }
         const c = typeof col === 'function' ? col(ux, uy, uz) : col;
         Pp.push(px + ox, py + oy, pz + oz); Nn.push(nx, ny, nz); Cc.push(c[0], c[1], c[2]);
+        const t2 = uvOf(o.uv, ta.getX(i), ta.getY(i)); Uv.push(t2[0], t2[1]);
       }
       g.dispose();
     },
-    tri(a, b, c, ca, cb, cc) {
+    tri(a, b, c, ca, cb, cc, uvs) {
       const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
       const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
       [[a, ca], [b, cb], [c, cc]].forEach(q => {
         Pp.push(q[0][0], q[0][1], q[0][2]); Nn.push(nx, ny, nz); Cc.push(q[1][0], q[1][1], q[1][2]);
+        const t2 = wingUV(uvs, q[0][0], q[0][2]); Uv.push(t2[0], t2[1]);
       });
     },
     build() {
@@ -236,6 +329,7 @@ function Mesher() {
       g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(Uv, 2));
       g.computeBoundingSphere();
       return g;
     }
@@ -245,42 +339,52 @@ function Mesher() {
 
 const PIV = .11, NECK_Y = .215, NECK_Z = .105;
 
-function buildGeometry() {
+/* sp = espèce texturée (avec sp.u = zones UV) ou null = couleurs de sommet d'origine (repli sans texture) */
+function buildGeometry(sp) {
+  const T = !!sp, U = k => (T ? sp.u[k] : null);
   const cBack = hx(0x7d8590), cBelly = hx(0xb4bac3), cRump = hx(0xd8dce2);
   const cGreen = hx(0x3f7a5f), cPurple = hx(0x7b4f94), cSlate = hx(0x484c55), cTip = hx(0x202226);
   const cHead = hx(0x858c97), cHeadTop = hx(0x666d78);
   const by = y => y - PIV;
 
   let m = Mesher();
-  m.ell(.062, .066, .118, 0, by(.12), -.012, (ux, uy, uz) => {
+  m.ell(.062, .066, .118, 0, by(.12), -.012, T ? (ux, uy, uz) => {
+    let l = lerp(1.1, .88, sstep(-.55, .45, uy));
+    if (uz < -.45) l = lerp(l, 1.15, sstep(-.45, -.85, uz) * .8);
+    return sh(l);
+  } : (ux, uy, uz) => {
     let c = mix(cBelly, cBack, sstep(-.55, .45, uy));
     if (uz < -.45) c = mix(c, cRump, sstep(-.45, -.85, uz) * .85);
     return c;
-  }, { ws: 11, hs: 8 });
-  m.ell(.058, .064, .066, 0, by(.135), .07, (ux, uy, uz) => {
-    const sh = mix(cGreen, cPurple, clamp(.5 + ux * .6 + uy * .4, 0, 1));
-    return mix(mix(cBelly, cBack, .4), sh, sstep(-.1, .5, uy) * .9);
-  }, { ws: 10, hs: 7 });
-  m.ell(.032, .052, .034, 0, by(.185), .098, (ux, uy, uz) => {
-    const sh = mix(cGreen, cPurple, clamp(.5 + ux * .7 - uy * .3, 0, 1));
-    return mix(cBack, sh, .85);
-  }, { ws: 8, hs: 6, rotX: -.35 });
-  m.ell(.042, .009, .078, 0, by(.108), -.158, (ux, uy, uz) => {
-    return uz < -.2 ? mix(cSlate, cTip, sstep(-.2, -.9, uz)) : cSlate;
-  }, { ws: 8, hs: 4, rotX: -.1 });
+  }, { ws: 12, hs: 9, uv: U('body') });
+  m.ell(.058, .064, .066, 0, by(.135), .07, T ? sh(1) : (ux, uy, uz) => {
+    const s = mix(cGreen, cPurple, clamp(.5 + ux * .6 + uy * .4, 0, 1));
+    return mix(mix(cBelly, cBack, .4), s, sstep(-.1, .5, uy) * .9);
+  }, { ws: 11, hs: 8, uv: U('chest') });
+  m.ell(.032, .052, .034, 0, by(.185), .098, T ? sh(1) : (ux, uy, uz) => {
+    const s = mix(cGreen, cPurple, clamp(.5 + ux * .7 - uy * .3, 0, 1));
+    return mix(cBack, s, .85);
+  }, { ws: 9, hs: 7, rotX: -.35, uv: U('neck') });
+  m.ell(.042, .009, .078, 0, by(.108), -.158, T ? (ux, uy, uz) => sh(uz < -.2 ? lerp(.85, .5, sstep(-.2, -.9, uz)) : .85)
+    : (ux, uy, uz) => (uz < -.2 ? mix(cSlate, cTip, sstep(-.2, -.9, uz)) : cSlate), { ws: 8, hs: 4, rotX: -.1, uv: U('tail') });
   const body = m.build();
 
-  m = Mesher();
-  m.ell(.03, .03, .034, 0, .022, .02, (ux, uy, uz) => mix(cHead, cHeadTop, sstep(0, .8, uy)), { ws: 9, hs: 7 });
+  m = Mesher();   // tête (texturée)
+  m.ell(.03, .03, .034, 0, .022, .02, T ? (ux, uy, uz) => sh(lerp(1, .9, sstep(0, .8, uy)))
+    : (ux, uy, uz) => mix(cHead, cHeadTop, sstep(0, .8, uy)), { ws: 10, hs: 8, uv: U('head') });
+  const head = m.build();
+
+  m = Mesher();   // visage : yeux, cire, bec (jamais texturés)
   for (const s of [1, -1]) {
     m.ell(.009, .009, .009, s * .023, .03, .028, hx(0xe0732a), { ws: 6, hs: 4 });
     m.ell(.0048, .0048, .0048, s * .029, .03, .03, hx(0x101012), { ws: 5, hs: 3 });
   }
   m.ell(.011, .009, .01, 0, .025, .047, hx(0xf0f0f0), { ws: 6, hs: 4 });
   m.ell(.0085, .0075, .021, 0, .02, .064, hx(0x45464c), { ws: 6, hs: 4 });
-  const head = m.build();
+  const face = m.build();
 
-  m = Mesher();
+  m = Mesher();   // aile
+  const wl = T ? i => sh(i < 3 ? 1 : .86) : null;
   const W = [
     [[0, 0, .045], hx(0xa2a9b3)], [[.07, 0, .042], hx(0x929aa5)], [[.13, 0, .03], hx(0x6d7480)],
     [[.2, 0, 0], hx(0x2a2c31)], [[.215, 0, -.05], hx(0x1f2024)], [[.2, 0, -.09], hx(0x2d2f35)],
@@ -288,25 +392,93 @@ function buildGeometry() {
     [[.12, 0, -.095], hx(0x4a4d55)], [[.11, 0, -.13], hx(0x32343a)], [[.075, 0, -.085], hx(0x3c3f46)],
     [[0, 0, -.045], hx(0xa9b0ba)]
   ];
-  for (let i = 1; i < W.length - 1; i++) m.tri(W[0][0], W[i][0], W[i + 1][0], W[0][1], W[i][1], W[i + 1][1]);
+  const wc = i => (T ? wl(i) : W[i][1]);
+  for (let i = 1; i < W.length - 1; i++) m.tri(W[0][0], W[i][0], W[i + 1][0], wc(0), wc(i), wc(i + 1), U('wing'));
   const wing = m.build();
 
-  m = Mesher();
+  m = Mesher();   // pattes
   const cLeg = hx(0xb4505f);
   m.ell(.0065, .05, .0065, 0, -.05, 0, cLeg, { ws: 5, hs: 3 });
   m.ell(.017, .0045, .026, 0, -.097, .013, hx(0x9c4452), { ws: 6, hs: 3 });
   const leg = m.build();
 
-  return { body, head, wing, leg };
+  return { body, head, face, wing, leg };
 }
 
-function buildMaterials() {
-  const tints = [[1, 1, 1], [.65, .67, .72], [1.28, 1.24, 1.18], [1.05, .82, .70]];
-  return tints.map(t => {
-    const b = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .88, metalness: 0 });
-    const w = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .88, metalness: 0, side: THREE.DoubleSide });
-    b.color.setRGB(t[0], t[1], t[2]); w.color.setRGB(t[0], t[1], t[2]);
-    return { body: b, wing: w };
+/* =====================================================================
+   Espèces / plumage : 3 photos albédo hébergées sur R2
+   IMG_3433 & IMG_3435 = planches non répétables (zones par partie du corps)
+   IMG_3436           = texture répétable (seamless)
+   ===================================================================== */
+const SP = [
+  { name: 'biset', file: 'IMG_3433.jpeg', mode: 'atlas', w: .50, fb: [1, 1, 1],
+    r: { body: [.05, .40, .55, .80], chest: [.22, .02, .78, .50], neck: [.28, .04, .72, .34], head: [.08, .52, .34, .78], tail: [.04, .66, .42, .95], wing: [.45, .52, .99, .92] } },
+  { name: 'roux', file: 'IMG_3435.jpeg', mode: 'atlas', w: .28, fb: [1.05, .82, .70],
+    r: { body: [.20, .35, .75, .72], chest: [.00, .02, .50, .45], neck: [.02, .02, .40, .28], head: [.05, .38, .35, .64], tail: [.04, .80, .50, .97], wing: [.45, .52, .99, .92] } },
+  { name: 'gris-brun', file: 'IMG_3436.jpeg', mode: 'tile', w: .22, fb: [.80, .78, .74],
+    rep: { body: [2, 1.1], chest: [1, .6], neck: [1, .4], head: [1, .5], tail: [1, .4], wing: [1, 1] } }
+];
+const VAR = [1, .88, 1.12];           // petites variations de luminosité entre individus
+let SPS = [];
+
+function spUV(sp) {
+  const u = {};
+  ['body', 'chest', 'neck', 'head', 'tail', 'wing'].forEach(k => {
+    u[k] = sp.mode === 'tile' ? { m: 'tile', rep: sp.rep[k] } : { m: 'atlas', r: sp.r[k] };
+  });
+  sp.u = u;
+}
+
+function loadSpeciesTex(sp, S) {
+  return new Promise(res => {
+    let done = false; const fin = ok => { if (!done) { done = true; res(ok); } };
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const cv = document.createElement('canvas'); cv.width = cv.height = S;
+        const g = cv.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+        g.drawImage(img, 0, 0, S, S);
+        sp.avg = null;                       // couleur moyenne du corps (linéaire) pour le LOD
+        try {
+          const r = sp.r ? sp.r.body : [0, 0, 1, 1], t = document.createElement('canvas'); t.width = t.height = 8;
+          const tg = t.getContext('2d'); tg.drawImage(cv, r[0] * S, r[1] * S, (r[2] - r[0]) * S, (r[3] - r[1]) * S, 0, 0, 8, 8);
+          const d = tg.getImageData(0, 0, 8, 8).data; let R = 0, Gc = 0, B = 0;
+          for (let i = 0; i < 256; i += 4) { R += d[i]; Gc += d[i + 1]; B += d[i + 2]; }
+          sp.avg = [Math.pow(R / 64 / 255, 2.2), Math.pow(Gc / 64 / 255, 2.2), Math.pow(B / 64 / 255, 2.2)];
+        } catch (e) { }
+        const tex = new THREE.CanvasTexture(cv);
+        tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+        tex.wrapS = tex.wrapT = sp.mode === 'tile' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true; sp.tex = tex; fin(true);
+      } catch (e) { fin(false); }
+    };
+    img.onerror = () => fin(false);
+    img.src = CFG.texBase + sp.file;
+    setTimeout(() => fin(false), 8000);      // jamais bloquer le chargement du jeu
+  });
+}
+
+function buildSpecies(light) {              // light = Lambert (iOS) ; sinon Standard
+  const Mat = light ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
+  const base = light ? {} : { roughness: .88, metalness: 0 };
+  SPS = SP.map(sp => {
+    spUV(sp);
+    const tx = !!sp.tex;
+    const Gm = buildGeometry(tx ? sp : null);
+    const M = VAR.map(v => {
+      const o = Object.assign({ vertexColors: true }, base);
+      if (tx) o.map = sp.tex;
+      const b = new Mat(o), w = new Mat(Object.assign({ side: THREE.DoubleSide }, o));
+      const p = new Mat(Object.assign({ vertexColors: true }, base));   // pattes + visage : sans texture
+      const k = tx ? [CFG.texGain * v, CFG.texGain * v, CFG.texGain * v] : [sp.fb[0] * v, sp.fb[1] * v, sp.fb[2] * v];
+      b.color.setRGB(k[0], k[1], k[2]); w.color.setRGB(k[0], k[1], k[2]);
+      return { body: b, wing: w, plain: p };
+    });
+    // couleur d'instance du LOD : même teinte moyenne que le modèle texturé (réf. LOD ≈ .56/.59/.66)
+    const ref = [.56, .59, .66], a = tx && sp.avg ? sp.avg : [sp.fb[0] * .56, sp.fb[1] * .59, sp.fb[2] * .66];
+    const g = tx && sp.avg ? CFG.texGain : 1;
+    const lod = VAR.map(v => new THREE.Color(clamp(a[0] * g * v / ref[0], .2, 2), clamp(a[1] * g * v / ref[1], .2, 2), clamp(a[2] * g * v / ref[2], .2, 2)));
+    return { G: Gm, M, lod, tex: tx };
   });
 }
 
@@ -354,145 +526,170 @@ function buildLOD() {
 /* =====================================================================
    Un oiseau
    ===================================================================== */
-function makeBird(idx, highFly) {
-  const r = Math.random();
-  const tint = r < .55 ? 0 : r < .72 ? 1 : r < .84 ? 2 : 3;
-  const M = MATS[tint];
+function makeBird(idx) {
+  let r = Math.random() * (SP[0].w + SP[1].w + SP[2].w), sp = 0;
+  if (r > SP[0].w) { r -= SP[0].w; sp = r < SP[1].w ? 1 : 2; }
+  const v = Math.random() < .5 ? 0 : (Math.random() < .6 ? 1 : 2);
+  const S = SPS[sp], M = S.M[v], GS = S.G;
   const root = new THREE.Group();
   const bodyG = new THREE.Group(); bodyG.position.y = PIV; root.add(bodyG);
-  const mBody = new THREE.Mesh(G.body, M.body); bodyG.add(mBody);
-  const mHead = new THREE.Mesh(G.head, M.body); mHead.position.set(0, NECK_Y - PIV, NECK_Z); bodyG.add(mHead);
-  const wL = new THREE.Mesh(G.wing, M.wing), wR = new THREE.Mesh(G.wing, M.wing);
+  const mBody = new THREE.Mesh(GS.body, M.body); bodyG.add(mBody);
+  const mHead = new THREE.Mesh(GS.head, M.body); mHead.position.set(0, NECK_Y - PIV, NECK_Z); bodyG.add(mHead);
+  mHead.add(new THREE.Mesh(GS.face, M.plain));
+  const wL = new THREE.Mesh(GS.wing, M.wing), wR = new THREE.Mesh(GS.wing, M.wing);
   wL.rotation.order = wR.rotation.order = 'YXZ';
   wL.position.set(.05, .155 - PIV, .045); wR.position.set(-.05, .155 - PIV, .045); wR.scale.x = -1;
   bodyG.add(wL, wR);
-  const lL = new THREE.Mesh(G.leg, M.body), lR = new THREE.Mesh(G.leg, M.body);
+  const lL = new THREE.Mesh(GS.leg, M.plain), lR = new THREE.Mesh(GS.leg, M.plain);
   lL.position.set(.028, .095, 0); lR.position.set(-.028, .095, 0); root.add(lL, lR);
-  const sc = CFG.scale * rnd(.92, 1.08) * (highFly ? 1.15 : 1); root.scale.setScalar(sc);
+  const sc0 = CFG.scale * rnd(.92, 1.08); root.scale.setScalar(sc0);
   root.traverse(o => { o.userData.noCast = true; o.userData.noLamp = true; o.castShadow = false; o.receiveShadow = false; });
   const blob = new THREE.Mesh(BLOBG, BLOBM); blob.renderOrder = 3; blob.frustumCulled = false;
   blob.userData.decal = true; blob.userData.noCast = true; blob.castShadow = false;
   grp.add(root, blob);
   return {
-    i: idx, root, bodyG, mHead, wL, wR, lL, lR, blob, sc, highFly: !!highFly, home: null,
+    i: idx, sp, lodCol: S.lod[v], root, bodyG, mHead, wL, wR, lL, lR, blob, sc0, sc: sc0, highFly: false,
+    home: null, group: null, tgrp: null, wait: null, isDet: false, fm: 'land',
     x: 0, y: 0, z: 0, h: rnd(0, TAU), gy: 0, gy0: 0, gOff: 0, hx: 0, hz: 0,
-    st: 'idle', t: 1, age: 0, react: 0, d: 99, dCam: 999, ahead: 0, hold: false,
-    v: 0, v1: .7, vy: 0, tx: 0, tz: 0, ty: 0, alt: 5, ft: 0, turn: 0, clear: true, gliding: false, gt: 1,
-    w: rnd(0, 1), pk: rnd(0, 1), ph: 0, fa: 0, len: 1, spread: 0, spreadT: 0,
+    st: 'idle', t: 1, age: 0, react: 0, d: 99, dCam: 999, ahead: 0, hold: true,
+    v: 0, v1: .7, vy: 0, tx: 0, tz: 0, ty: 0, alt: 5, ft: 0, turn: 0, gliding: false, gt: 1, chk: 0, retry: 0,
+    w: rnd(0, 1), pk: rnd(0, 1), ph: 0, fa: 0, len: 1, spread: 0, spreadT: 0, tuckT: 1,
     pitch: 0, roll: 0, pitchF: 0, rollF: 0, look: 0, lookT: 0, lookTgt: 0, lookX: 0, nup: 0, side: 1, tuck: 0,
-    cx: 0, cz: 0, rad: 18, ang: rnd(0, TAU), dir: Math.random() < .5 ? 1 : -1
+    cx: 0, cz: 0, crad: 11, cdir: 1, calt: 12, spd: 1
   };
 }
 
 /* ---------------- placement ---------------- */
-function placeBird(b, x, z, exactY, home) {
-  b.x = x; b.z = z; b.hx = x; b.hz = z; if (home) b.home = home;
+function placeBird(b, x, z, exactY, cr, gp) {
+  b.x = x; b.z = z; b.hx = x; b.hz = z; b.home = cr || null; b.group = gp || null;
+  b.highFly = false; b.sc = b.sc0; b.root.scale.setScalar(b.sc);
   measureGround(b, x, z, exactY); b.y = b.gy;
-  b.st = 'idle'; b.t = rnd(.4, 3); b.react = 0; b.v = 0; b.vy = 0; b.spread = 0; b.spreadT = 0; b.tuck = 0;
+  b.st = 'idle'; b.t = rnd(.4, 3); b.react = 0; b.v = 0; b.vy = 0; b.spread = 0; b.spreadT = 0; b.tuck = 0; b.tuckT = 0;
   b.pitch = 0; b.roll = 0; b.h = rnd(0, TAU); b.hold = false;
 }
 
-function findSidewalkNear(cx, cz, rMin, rMax, tries) {
-  for (let t = 0; t < tries; t++) {
-    const a = rnd(0, TAU), d = rnd(rMin, rMax);
-    const x = cx + Math.sin(a) * d, z = cz + Math.cos(a) * d;
-    const y = probeSidewalk(x, z);
-    if (y !== null) return [x, z, y];
-  }
-  return null;
+function nearestCrossing(x, z) {
+  let best = null, bd = 1e18;
+  for (let i = 0; i < crossings.length; i++) { const c = crossings[i], d = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z); if (d < bd) { bd = d; best = c; } }
+  return best;
 }
 
-function placeHighFlyer(b, cr, M) {
-  b.home = cr;
-  b.cx = cr ? cr.x + rnd(-14, 14) : P.x + rnd(-120, 120);
-  b.cz = cr ? cr.z + rnd(-14, 14) : P.z + rnd(-120, 120);
-  b.rad = rnd(14, 28); b.ang = rnd(0, TAU); b.dir = Math.random() < .5 ? 1 : -1;
-  b.x = b.cx + Math.cos(b.ang) * b.rad; b.z = b.cz + Math.sin(b.ang) * b.rad;
-  const tp = top(b.x, b.z), baseY = M ? M.g : 0;
+/* Patrouilleurs : ils volent de carrefour en carrefour (donc le long des avenues), toujours au-dessus des toits */
+function newWaypoint(b) {
+  b.ft = 0; b.alt = rnd(CFG.volHaut[0], CFG.volHaut[1]);
+  const pts = patrolPts.length ? patrolPts : crossings;
+  if (pts.length > 1) {
+    for (let t = 0; t < 12; t++) {
+      const c = pts[(Math.random() * pts.length) | 0], d = Math.hypot(c.x - b.x, c.z - b.z);
+      if (d > 40 && d < 200) { b.tx = c.x + rnd(-8, 8); b.tz = c.z + rnd(-8, 8); return; }
+    }
+    const c = pts[(Math.random() * pts.length) | 0]; b.tx = c.x; b.tz = c.z; return;
+  }
+  const a = rnd(0, TAU); b.tx = b.x + Math.sin(a) * 90; b.tz = b.z + Math.cos(a) * 90;
+}
+function makeHigh(b) {
+  const pts = patrolPts.length ? patrolPts : crossings;
+  b.highFly = true; b.wait = null; b.hold = false; b.group = null; b.home = null;
+  b.sc = b.sc0 * 1.15; b.root.scale.setScalar(b.sc);
+  const c = pts.length ? pts[(Math.random() * pts.length) | 0] : null;
+  b.x = c ? c.x + rnd(-25, 25) : P.x + rnd(-120, 120); b.z = c ? c.z + rnd(-25, 25) : P.z + rnd(-120, 120);
   b.alt = rnd(CFG.volHaut[0], CFG.volHaut[1]);
-  b.y = Math.max(baseY + b.alt, tp > NOB ? tp + 4.5 : baseY + b.alt);
-  b.gy = baseY; b.gy0 = baseY; b.st = 'fly'; b.spread = 1; b.spreadT = 1; b.tuck = 1; b.hold = false;
-  b.h = Math.atan2(-b.dir * Math.sin(b.ang), b.dir * Math.cos(b.ang));
+  const tp = top(b.x, b.z);
+  b.y = Math.max(GY + b.alt, tp > NOB ? tp + 4.5 : -1e9);
+  b.gy = GY; b.gy0 = GY; b.st = 'fly'; b.fm = 'patrol'; b.react = 0;
+  b.spread = 1; b.spreadT = 1; b.tuck = 1; b.tuckT = 1; b.gt = rnd(.5, 2.5); b.gliding = false;
+  b.spd = rnd(.85, 1.15); b.v = CFG.cruise * b.spd; b.vy = 0; b.turn = 0;
+  newWaypoint(b); b.h = Math.atan2(b.tx - b.x, b.tz - b.z);
+}
+
+/* Plan de groupes : 3 à 5 pigeons par coin de trottoir ; un groupe attend que la grille de son carrefour soit prête */
+function nextSpare() {
+  while (fallbackIdx < crossings.length) { const c = crossings[fallbackIdx++]; if (!c.planned) { c.planned = true; return c; } }
+  return null;
+}
+function placePlan(plan) {
+  const cr = plan.cr;
+  if (!cr.ready) return false;
+  if (!cr.groups.length) {                       // pas de trottoir exploitable ici : carrefour suivant
+    const nx = nextSpare();
+    if (!nx) { plan.birds.forEach(makeHigh); return true; }
+    plan.cr = nx; plan.slot = nx.nPlans++; return false;
+  }
+  const gp = cr.groups[plan.slot % cr.groups.length], cells = gp.cells, nc = cells.length / 3, used = [];
+  for (const b of plan.birds) {
+    let x = 0, z = 0, y = 0;
+    for (let t = 0; t < 14; t++) {
+      const k = ((Math.random() * nc) | 0) * 3; x = cells[k]; z = cells[k + 1]; y = cells[k + 2];
+      let ok = true; for (const u of used) if (Math.hypot(u[0] - x, u[1] - z) < .75) { ok = false; break; }
+      if (ok) break;
+    }
+    used.push([x, z]);
+    placeBird(b, x, z, y, cr, gp); b.wait = null;
+  }
+  return true;
 }
 
 function spawnAll() {
+  spawning = false;
   if (!P || !isFinite(P.x) || !isFinite(P.z)) return;
   const M = map(); if (!M) return;
-  spawned = true;
+  spawned = true; GY = M.g;
+  clearTimeout(pumpTimer); pumpTimer = 0;
   collectCityMeshes();
-  swPerches.length = 0; crossCursor = 0;
-  crossings = findCityCrossings(M);
+  if (!swMeshes.length) console.warn('[animaux] aucun maillage de trottoir (CityGenside_walks) trouvé : pigeons en vol uniquement');
+  allGroups.length = 0; pending.length = 0; lastFlock = null; fallbackIdx = 0;
+
+  patrolPts = findCityCrossings(M);
+  crossings = patrolPts.slice();
   crossings.sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z));
   if (crossings.length > CFG.maxCrossings) crossings.length = CFG.maxCrossings;
 
-  // Sondage immédiat des 8 carrefours les plus proches du joueur (< 5 ms)
-  const initCross = Math.min(8, crossings.length);
-  for (let i = 0; i < initCross; i++) probeCrossingSidewalks(crossings[i]);
-  crossCursor = initCross;
+  for (const b of birds) { b.hold = true; b.wait = null; b.group = null; b.home = null; b.root.visible = false; b.blob.visible = false; }
 
-  // Quelques perchoirs trottoir tout près du joueur au cas où
-  const nearSpots = [];
-  for (let a = 0; a < 16 && nearSpots.length < 5; a++) {
-    const ang = (a / 16) * TAU, d = 5 + Math.random() * 14;
-    const x = P.x + Math.cos(ang) * d, z = P.z + Math.sin(ang) * d;
-    const y = probeSidewalk(x, z);
-    if (y !== null) {
-      const sp = { x, y, z, home: crossings[0] || null };
-      nearSpots.push(sp); swPerches.push(sp);
+  // Les carrefours les plus proches du joueur sont prêts tout de suite, le reste se calcule en tâche de fond
+  const sync = Math.min(CFG.syncCross, crossings.length);
+  for (let i = 0; i < sync; i++) buildGridSlice(crossings[i], Infinity);
+  gridCursor = sync;
+  if (gridCursor < crossings.length) pumpTimer = setTimeout(pumpGrids, CFG.sliceGap);
+
+  // Groupes de 3 à 5 pigeons, un par carrefour (les 4 plus proches, puis répartis dans la ville)
+  const nG = Math.min(CFG.nGround, birds.length), L = crossings.length;
+  if (swMeshes.length && L) {
+    const k = Math.max(1, Math.floor(nG / 4)), sizes = new Array(k).fill(Math.floor(nG / k));
+    let rem = nG - sizes.reduce((a, c) => a + c, 0); for (let i = 0; rem > 0; i = (i + 1) % k, rem--) sizes[i] = Math.min(CFG.groupMax, sizes[i] + 1);
+    for (let i = 0; i + 1 < k; i += 2) if (sizes[i] > CFG.groupMin && sizes[i + 1] < CFG.groupMax && Math.random() < .5) { sizes[i]--; sizes[i + 1]++; }
+    const stride = Math.max(1, Math.floor((L - 4) / Math.max(1, k - 4)));
+    let bi = 0;
+    for (let g = 0; g < k; g++) {
+      const ci = (g < 4 || k <= 4 || L <= 4) ? g % L : (4 + (g - 4) * stride) % L, cr = crossings[ci];
+      cr.planned = true;
+      const plan = { cr, slot: cr.nPlans++, birds: [] };
+      for (let s = 0; s < sizes[g] && bi < nG; s++) { const b = birds[bi++]; b.wait = plan; plan.birds.push(b); }
+      pending.push(plan);
     }
+    while (bi < nG) makeHigh(birds[bi++]);        // reste éventuel
+    for (let i = pending.length - 1; i >= 0; i--) if (placePlan(pending[i])) pending.splice(i, 1);
   }
-
-  const nHigh = Math.round(birds.length * CFG.highFrac);
-  const nGnd = birds.length - nHigh;
-  let bi = 0;
-
-  // 1) Pigeons au sol sur les trottoirs proches + premiers carrefours
-  for (let i = 0; i < nearSpots.length && bi < nGnd; i++) {
-    birds[bi].highFly = false;
-    placeBird(birds[bi++], nearSpots[i].x, nearSpots[i].z, nearSpots[i].y, nearSpots[i].home);
-  }
-  for (let c = 0; c < initCross && bi < nGnd; c++) {
-    const cr = crossings[c];
-    for (let k = 0; k < cr.spots.length && k < 2 && bi < nGnd; k++) {
-      birds[bi].highFly = false;
-      placeBird(birds[bi++], cr.spots[k].x, cr.spots[k].z, cr.spots[k].y, cr);
-    }
-  }
-  // Le reste des pigeons de carrefour survole son carrefour en attendant que ses trottoirs soient sondés
-  for (let c = initCross; c < crossings.length && bi < nGnd; c++) {
-    const cr = crossings[c], b = birds[bi++];
-    b.highFly = false; b.home = cr; b.hold = false;
-    b.x = cr.x + rnd(-5, 5); b.z = cr.z + rnd(-5, 5); b.y = M.g + rnd(7, 12);
-    b.gy = M.g; b.gy0 = M.g; b.st = 'fly'; b.tx = cr.x; b.tz = cr.z; b.ty = M.g; b.alt = rnd(6, 10);
-    b.spread = 1; b.spreadT = 1; b.tuck = 1; b.ft = 29; // choisira vite un trottoir dès que sondé
-  }
-  while (bi < nGnd) {
-    const sp = swPerches.length ? swPerches[bi % swPerches.length] : null;
-    if (sp) { birds[bi].highFly = false; placeBird(birds[bi++], sp.x, sp.z, sp.y, sp.home); }
-    else { birds[bi].highFly = true; placeHighFlyer(birds[bi++], crossings[0] || null, M); }
-  }
-
-  // 2) Pigeons en vol haut dans toute la ville
-  for (let k = 0; bi < birds.length; k++, bi++) {
-    birds[bi].highFly = true;
-    const cr = crossings.length ? crossings[k % crossings.length] : null;
-    placeHighFlyer(birds[bi], cr, M);
-  }
+  const start = (swMeshes.length && L) ? nG : 0;
+  for (let i = start; i < birds.length; i++) makeHigh(birds[i]);
 }
 
 /* =====================================================================
-   Comportements au sol (STRICTEMENT sur trottoir)
+   Comportements au sol (STRICTEMENT sur trottoir, lus dans la grille : 0 raycast)
    ===================================================================== */
 function pickWalk(b) {
+  const gp = b.group, cr = b.home; if (!gp || !cr) return false;
   for (let t = 0; t < 8; t++) {
-    const home = Math.random() < .6, d = rnd(.6, 2.8), a = rnd(0, TAU);
-    const x = (home ? b.hx : b.x) + Math.sin(a) * (home ? rnd(0, 3.5) : d);
-    const z = (home ? b.hz : b.z) + Math.cos(a) * (home ? rnd(0, 3.5) : d);
-    if (Math.hypot(x - b.x, z - b.z) < .4) continue;
-    const y = probeSidewalk(x, z);
-    if (y === null) continue; // jamais sur le goudron
+    const home = Math.random() < .6, a = rnd(0, TAU), d = home ? rnd(0, 3.2) : rnd(.6, 2.8);
+    const x = (home ? gp.x : b.x) + Math.sin(a) * d, z = (home ? gp.z : b.z) + Math.cos(a) * d;
+    const dd = Math.hypot(x - b.x, z - b.z);
+    if (dd < .4 || Math.hypot(x - gp.x, z - gp.z) > 4.2) continue;   // reste avec son groupe
+    const y = gridY(cr, x, z); if (y !== y) continue;                // jamais hors trottoir
+    let ok = true; const n = Math.ceil(dd / .4);
+    for (let s = 1; s < n; s++) if (!gridOK(cr, lerp(b.x, x, s / n), lerp(b.z, z, s / n))) { ok = false; break; }
+    if (!ok) continue;
     b.tx = x; b.tz = z; b.ty = y; b.v1 = rnd(.5, .95);
-    b.t = Math.hypot(x - b.x, z - b.z) / b.v1 + 2; b.st = 'walk'; return true;
+    b.t = dd / b.v1 + 2; b.st = 'walk'; return true;
   }
   return false;
 }
@@ -503,10 +700,9 @@ function chooseNext(b) {
   else if (r < .88) { b.st = 'preen'; b.t = rnd(1.4, 2.8); b.side = Math.random() < .5 ? 1 : -1; }
   else { b.st = 'idle'; b.t = rnd(1.2, 3.5); }
 }
-function walkStep(b, v, dt) {
+function walkStep(b, v, dt) {      // utilisé par walk ET alert : le pas doit rester sur trottoir
   const nx = b.x + Math.sin(b.h) * v * dt, nz = b.z + Math.cos(b.h) * v * dt;
-  // On reste proche du chemin déjà vérifié (trottoir)
-  if (okSpot(nx, nz)) { b.x = nx; b.z = nz; return true; }
+  if (gridOK(b.home, nx, nz)) { b.x = nx; b.z = nz; return true; }
   return false;
 }
 function lookAround(b, dt) {
@@ -555,57 +751,74 @@ function doGround(b, dt, d) {
       b.look = lerp(b.look, b.lookTgt, Math.min(1, dt * 8));
       if (b.t <= 0) chooseNext(b);
   }
-  const gt = b.st === 'walk' && isFinite(b.ty) ? lerp(b.gy, b.ty, Math.min(1, dt * 6)) : groundNow(b, b.x, b.z);
+  const yy = gridY(b.home, b.x, b.z), gt = yy === yy ? yy : groundNow(b, b.x, b.z);
   b.gy = lerp(b.gy, gt, Math.min(1, dt * 8)); b.y = b.gy;
   b.v = 0; b.vy = 0;
 }
 
 /* =====================================================================
-   Envol, vol, atterrissage (uniquement sur trottoirs de carrefour)
+   Envol, vol, atterrissage
+   - jamais de cible = position actuelle ; trottoir libre à >= 8 m du joueur, sinon montée franche + cercles
    ===================================================================== */
-function pickLanding(b, flee) {
-  const fl = lastFlock && (tNow - lastFlock.t) < 1.3 ? lastFlock : null;
-  // 1) Priorité aux trottoirs vérifiés du carrefour d'origine ou des carrefours proches
-  if (b.home && b.home.spots && b.home.spots.length && (!flee || Math.random() < .65)) {
-    for (let t = 0; t < b.home.spots.length; t++) {
-      const sp = b.home.spots[(Math.random() * b.home.spots.length) | 0];
-      if (Math.hypot(sp.x - P.x, sp.z - P.z) < 7) continue;
-      if (Math.hypot(sp.x - b.x, sp.z - b.z) > 2 && pathClear(b.x, b.z, sp.x, sp.z)) return [sp.x, sp.z, true, sp.y];
-    }
+function spotFree(x, z, self) {
+  for (let i = 0; i < birds.length; i++) {
+    const o = birds[i]; if (o === self || o.hold || o.highFly) continue;
+    if (o.st === 'fly' || o.st === 'takeoff') { if (o.fm === 'land' && Math.hypot(o.tx - x, o.tz - z) < .8) return false; }
+    else if (Math.hypot(o.x - x, o.z - z) < .7) return false;
   }
-  if (swPerches.length) {
-    for (let t = 0; t < 12; t++) {
-      const sp = swPerches[(Math.random() * swPerches.length) | 0];
-      if (Math.hypot(sp.x - P.x, sp.z - P.z) < 7) continue;
-      if (Math.hypot(sp.x - b.x, sp.z - b.z) < 55 && pathClear(b.x, b.z, sp.x, sp.z)) return [sp.x, sp.z, true, sp.y];
-    }
+  return true;
+}
+function pickLanding(b, flee) {            // -> {x,z,y,grp} ou null (jamais la position courante)
+  const n = allGroups.length; if (!n) return null;
+  const fl = lastFlock && (tNow - lastFlock.t) < 1.5 ? lastFlock : null;
+  const dP0 = Math.hypot(b.x - P.x, b.z - P.z);
+  for (let t = 0; t < 16; t++) {
+    let gp;
+    if (fl && t < 4) gp = fl.grp;
+    else if (b.group && t < 8 && (!flee || Math.random() < .5)) gp = b.group;
+    else gp = allGroups[(Math.random() * n) | 0];
+    if (!gp) continue;
+    const nc = gp.cells.length / 3; if (!nc) continue;
+    const k = ((Math.random() * nc) | 0) * 3, x = gp.cells[k], z = gp.cells[k + 1], y = gp.cells[k + 2];
+    const dP = Math.hypot(x - P.x, z - P.z);
+    if (dP < CFG.minPlayer) continue;
+    if (flee && t < 12 && dP < dP0) continue;                       // en fuite : on s'éloigne du joueur
+    const dB = Math.hypot(x - b.x, z - b.z);
+    if (dB < 3 || dB > 110) continue;                                // pas ici-même, pas trop loin
+    if (!spotFree(x, z, b) || !pathClear(b.x, b.z, x, z)) continue;
+    return { x, z, y, grp: gp };
   }
-  // 2) Sinon recherche d'un trottoir dans les environs
-  const awayA = Math.atan2(b.x - P.x, b.z - P.z);
-  for (let t = 0; t < 12; t++) {
-    let tx, tz;
-    if (fl && t < 4) { tx = fl.tx + rnd(-2, 2); tz = fl.tz + rnd(-2, 2); }
-    else {
-      const a = (flee && Math.random() < .7) ? awayA + rnd(-1.1, 1.1) : rnd(0, TAU), d = rnd(9, 28);
-      tx = b.x + Math.sin(a) * d; tz = b.z + Math.cos(a) * d;
-    }
-    if (Math.hypot(tx - P.x, tz - P.z) < 7) continue;
-    const y = probeSidewalk(tx, tz);
-    if (y !== null && pathClear(b.x, b.z, tx, tz)) return [tx, tz, true, y];
-  }
-  return [b.hx || b.x, b.hz || b.z, false, b.gy0];
+  return null;
+}
+function setTarget(b, tg, alt) {
+  b.tx = tg.x; b.tz = tg.z; b.ty = tg.y; b.tgrp = tg.grp; b.fm = 'land'; b.alt = alt; b.chk = .5; b.ft = 0;
+}
+function startCirc(b) {                     // aucun trottoir libre : on monte et on tourne au-dessus du carrefour
+  const cr = nearestCrossing(b.x, b.z);
+  b.cx = cr ? cr.x : b.x; b.cz = cr ? cr.z : b.z;
+  b.crad = rnd(9, 14); b.cdir = Math.random() < .5 ? 1 : -1; b.calt = rnd(11, 17);
+  b.fm = 'circ'; b.retry = rnd(.8, 1.4); b.ft = 0;
+}
+let RTx = 0, RTz = 0;
+function ringTarget(b) {                    // point de poursuite sur le cercle : trajectoire continue, sans téléportation
+  const a = Math.atan2(b.z - b.cz, b.x - b.cx) + b.cdir * .6;
+  RTx = b.cx + Math.cos(a) * b.crad; RTz = b.cz + Math.sin(a) * b.crad;
 }
 
 function startTakeoff(b, flee) {
   const tg = pickLanding(b, flee);
-  b.tx = tg[0]; b.tz = tg[1]; b.clear = tg[2];
-  b.ty = tg[3] != null ? tg[3] : b.gy0;
-  const dist = Math.hypot(b.tx - b.x, b.tz - b.z);
-  b.alt = b.clear ? rnd(4.0, 9.5) : rnd(2.5, 4.0);
-  if (dist < 12) b.alt = Math.min(b.alt, rnd(2.5, 4.2));
-  b.st = 'takeoff'; b.t = .32; b.v = .5; b.vy = rnd(2.6, 3.6); b.react = 0; b.ft = 0; b.ph = rnd(0, TAU);
+  if (tg) {
+    const dist = Math.hypot(tg.x - b.x, tg.z - b.z);
+    let alt = rnd(4.0, 9.5); if (dist < 12) alt = Math.min(alt, rnd(2.5, 4.2));
+    setTarget(b, tg, alt);
+    lastFlock = { t: tNow, grp: tg.grp };
+    b.vy = rnd(3.0, 3.8);
+  } else {
+    startCirc(b);
+    b.vy = rnd(3.2, 4.2);                   // montée franche (>= 3 m/s)
+  }
+  b.st = 'takeoff'; b.t = .32; b.v = .5; b.react = 0; b.ft = 0; b.ph = rnd(0, TAU);
   b.gliding = false; b.gt = rnd(1.2, 2.4); b.spreadT = 1;
-  lastFlock = { t: tNow, tx: b.tx, tz: b.tz };
   for (const o of birds) {
     if (o === b || o.st === 'fly' || o.st === 'takeoff' || o.react > 0 || o.hold || o.highFly) continue;
     if (Math.hypot(o.x - b.x, o.z - b.z) < 7) o.react = rnd(.06, .38);
@@ -614,12 +827,14 @@ function startTakeoff(b, flee) {
 
 function doTakeoff(b, dt) {
   b.t -= dt;
-  const want = Math.atan2(b.tx - b.x, b.tz - b.z), dh = angDiff(b.h, want);
+  let wx = b.tx, wz = b.tz;
+  if (b.fm === 'circ') { ringTarget(b); wx = RTx; wz = RTz; }
+  const want = Math.atan2(wx - b.x, wz - b.z), dh = angDiff(b.h, want);
   b.h += clamp(dh, -8 * dt, 8 * dt);
   b.v = appr(b.v, 2.6, 6 * dt);
   const nx = b.x + Math.sin(b.h) * b.v * dt, nz = b.z + Math.cos(b.h) * b.v * dt;
   if (free(nx, nz)) { b.x = nx; b.z = nz; }
-  b.vy = Math.max(b.vy - .8 * dt, 2.0); b.y += b.vy * dt;
+  b.vy = Math.max(b.vy - .8 * dt, b.fm === 'circ' ? 3.0 : 2.4); b.y += b.vy * dt;
   b.gy = lerp(b.gy, groundNow(b, b.x, b.z), Math.min(1, dt * 6));
   b.ph += dt * 13 * TAU; const sn = Math.sin(b.ph);
   b.fa = .2 + .95 * sn; b.len = .9 - .14 * sn; b.spreadT = 1;
@@ -628,54 +843,78 @@ function doTakeoff(b, dt) {
 }
 
 function finishLanding(b) {
-  b.x = b.tx; b.z = b.tz; b.hx = b.tx; b.hz = b.tz;
+  b.x = b.tx; b.z = b.tz;
+  if (b.tgrp) { b.group = b.tgrp; b.home = b.tgrp.cr; b.hx = b.tgrp.x; b.hz = b.tgrp.z; }
   measureGround(b, b.x, b.z, b.ty); b.y = b.gy;
   b.st = 'idle'; b.t = rnd(.8, 2.5); b.v = 0; b.vy = 0; b.spreadT = 0; b.tuckT = 0; b.look = 0; b.lookTgt = 0;
-  b.pitch = 0; b.roll = 0;
+  b.pitch = 0; b.roll = 0; b.fm = 'land';
 }
 
-function doHighFly(b, dt) {
-  b.ft += dt;
-  const M = map(), g = M ? M.g : 0;
-  b.ang += b.dir * (CFG.cruise / b.rad) * dt;
-  let nx = b.cx + Math.cos(b.ang) * b.rad, nz = b.cz + Math.sin(b.ang) * b.rad;
-  const dx = nx - b.x, dz = nz - b.z, want = Math.atan2(dx, dz), dh = angDiff(b.h, want);
-  b.h += clamp(dh, -3.5 * dt, 3.5 * dt);
-  b.turn = lerp(b.turn, clamp(dh / Math.max(dt, 1e-3), -2.5, 2.5), Math.min(1, dt * 6));
-  b.x = nx; b.z = nz;
-  const tp = top(b.x, b.z), minY = tp > NOB ? tp + 4.5 : g + CFG.volHaut[0];
-  const ty = Math.max(g + b.alt + Math.sin(tNow * 1.1 + b.i) * 1.2, minY);
-  const vyT = clamp((ty - b.y) * 2.0, -3.5, 4.5);
+/* altitude au-dessus des toits (topAt = lecture de tableau, pas de raycast) */
+const LOOK = [4, 9, 16];
+function climb(b, dt, base, boost) {
+  const f = Math.sin(b.h), g = Math.cos(b.h);
+  let tp = top(b.x, b.z);
+  for (let i = 0; i < 3; i++) { const t = top(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
+  let ty = base; if (tp > NOB) ty = Math.max(ty, tp + 4.5);
+  let vyT = clamp((ty - b.y) * 2.0, -3.0, 4.5);
+  if (boost && b.y < ty - 1) vyT = Math.max(vyT, 3.2);
   b.vy = lerp(b.vy, vyT, Math.min(1, dt * 4));
-  b.y += b.vy * dt; b.gy = g;
-  if (b.ft > 16 && crossings.length) {
-    b.ft = 0;
-    const cr = crossings[(Math.random() * crossings.length) | 0];
-    b.cx = cr.x + rnd(-12, 12); b.cz = cr.z + rnd(-12, 12);
-    b.alt = rnd(CFG.volHaut[0], CFG.volHaut[1]);
-  }
-  b.spreadT = 1; b.tuckT = 1;
-  b.gt -= dt;
+  b.y += b.vy * dt;
+  const th = top(b.x, b.z); if (th > NOB && b.y < th + 1) b.y = th + 1;
+}
+function flapAir(b, dt) {
+  b.spreadT = 1; b.tuckT = 1; b.gt -= dt;
   if (b.gt <= 0) { b.gliding = !b.gliding; b.gt = b.gliding ? rnd(.8, 2.0) : rnd(1.5, 3.2); }
+  if (b.gliding && b.vy > 1.5) b.gliding = false;
   if (b.gliding) { b.fa = lerp(b.fa, .14, Math.min(1, dt * 8)); b.len = lerp(b.len, 1, Math.min(1, dt * 6)); }
   else { b.ph += dt * 8.5 * TAU; const sn = Math.sin(b.ph); b.fa = .18 + .85 * sn; b.len = .9 - .15 * sn; }
-  b.pitchF = clamp(-b.vy * .07, -.28, .28);
-  b.rollF = clamp(-b.turn * .18, -.35, .35);
 }
 
-function doFly(b, dt) {
-  if (b.highFly) { doHighFly(b, dt); return; }
+function doPatrol(b, dt) {                  // vol de ville en altitude, de carrefour en carrefour
   b.ft += dt;
-  let dx = b.tx - b.x, dz = b.tz - b.z, dist = Math.hypot(dx, dz);
-  if (b.ft > 24) {
-    const tg = pickLanding(b, false); b.tx = tg[0]; b.tz = tg[1]; b.clear = tg[2];
-    b.ty = tg[3] != null ? tg[3] : b.gy0; b.ft = 0;
-    dx = b.tx - b.x; dz = b.tz - b.z; dist = Math.hypot(dx, dz);
+  if (Math.hypot(b.tx - b.x, b.tz - b.z) < 16 || b.ft > 45) newWaypoint(b);
+  const want = Math.atan2(b.tx - b.x, b.tz - b.z), tr = clamp(angDiff(b.h, want), -1.3 * dt, 1.3 * dt);
+  b.h += tr; b.turn = lerp(b.turn, tr / Math.max(dt, 1e-3), Math.min(1, dt * 5));
+  b.v = appr(b.v, CFG.cruise * b.spd, 3 * dt);
+  b.x += Math.sin(b.h) * b.v * dt; b.z += Math.cos(b.h) * b.v * dt;
+  climb(b, dt, GY + b.alt + 1.5 + Math.sin(tNow * .6 + b.i) * 1.5, false);   // jamais sous volHaut[0]
+  b.gy = GY; flapAir(b, dt);
+  b.pitchF = clamp(-b.vy * .07, -.28, .28); b.rollF = clamp(-b.turn * .22, -.4, .4);
+}
+
+function doCirc(b, dt) {                    // cercles au-dessus du carrefour jusqu'à trouver un trottoir libre
+  b.ft += dt;
+  ringTarget(b);
+  const want = Math.atan2(RTx - b.x, RTz - b.z), tr = clamp(angDiff(b.h, want), -2.6 * dt, 2.6 * dt);
+  b.h += tr; b.turn = lerp(b.turn, tr / Math.max(dt, 1e-3), Math.min(1, dt * 5));
+  b.v = appr(b.v, CFG.cruise * .9, 5 * dt);
+  b.x += Math.sin(b.h) * b.v * dt; b.z += Math.cos(b.h) * b.v * dt;
+  climb(b, dt, GY + b.calt + Math.sin(tNow * 1.1 + b.i) * .8, true);
+  b.gy = GY; flapAir(b, dt);
+  b.pitchF = clamp(-b.vy * .07, -.3, .3); b.rollF = clamp(-b.turn * .2, -.4, .4);
+  b.retry -= dt;
+  if (b.retry <= 0) {
+    b.retry = rnd(.9, 1.5);
+    const tg = pickLanding(b, false);
+    if (tg) setTarget(b, tg, clamp(b.y - tg.y, 4, 12));
   }
+}
+
+function doLand(b, dt) {
+  b.ft += dt; b.chk -= dt;
+  if (b.chk <= 0 || b.ft > 30) {            // la cible est-elle toujours valable ?
+    b.chk = .5;
+    if (b.ft > 30 || Math.hypot(b.tx - P.x, b.tz - P.z) < CFG.minPlayer - 1 || !spotFree(b.tx, b.tz, b)) {
+      const tg = pickLanding(b, false); b.ft = 0;
+      if (tg) setTarget(b, tg, clamp(b.y - tg.y, 4, 12)); else { startCirc(b); return; }
+    }
+  }
+  const dx = b.tx - b.x, dz = b.tz - b.z, dist = Math.hypot(dx, dz);
   const want = Math.atan2(dx, dz), dh = angDiff(b.h, want);
   const maxT = (dist < 12 ? 4.6 : 3.2) * dt, tr = clamp(dh, -maxT, maxT);
   b.h += tr; b.turn = lerp(b.turn, tr / Math.max(dt, 1e-3), Math.min(1, dt * 6));
-  let vd = CFG.cruise * (b.clear ? 1 : .55);
+  let vd = CFG.cruise;
   if (dist < 14) vd = Math.min(vd, 1.2 + dist * .55);
   if (dist < 2) vd = Math.min(vd, .7 + dist * .6);
   if (Math.abs(dh) > 1.2 && dist > 3) vd *= .55;
@@ -683,17 +922,17 @@ function doFly(b, dt) {
   b.x += Math.sin(b.h) * b.v * dt; b.z += Math.cos(b.h) * b.v * dt;
 
   b.gy = lerp(b.gy, groundNow(b, b.x, b.z), Math.min(1, dt * 4));
+  const SL = .3, approaching = dist < b.alt / SL + 1;      // pente d'approche douce (~17°)
   let yt = b.gy + b.alt;
-  const approaching = dist < b.alt / .36 + 1;
-  if (approaching) yt = b.ty + clamp((dist - .5) * .36, 0, b.alt);
+  if (approaching) yt = b.ty + clamp((dist - .5) * SL, 0, b.alt);
   if (dist < .6) yt = b.ty;
-  if (!approaching || dist > 9) {
+  if (!approaching || dist > 9) {           // évite les immeubles devant
     const f = Math.sin(b.h), g = Math.cos(b.h);
     let tp = -1e9;
-    for (const L of [3, 7, 12]) { const t = top(b.x + f * L, b.z + g * L); if (t > tp) tp = t; }
+    for (let i = 0; i < 3; i++) { const t = top(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
     if (tp > NOB) yt = Math.max(yt, tp + 2.2);
   }
-  const vyT = clamp((yt - b.y) * 2.2, -4.0, 4.5);
+  const vyT = clamp((yt - b.y) * 2.2, -2.6, 4.5);
   b.vy = lerp(b.vy, vyT, Math.min(1, dt * 5));
   b.y += b.vy * dt;
   const tHere = top(b.x, b.z); if (tHere > NOB && b.y < tHere + .4) b.y = tHere + .4;
@@ -715,9 +954,15 @@ function doFly(b, dt) {
     b.ph += dt * rate * TAU; const sn = Math.sin(b.ph), A = landing ? 1 : .85;
     b.fa = .18 + A * sn; b.len = .9 - .15 * sn;
   }
-  b.pitchF = clamp(-b.vy * .08 - .38 * flare, -.45, .35);
-  b.rollF = clamp(-b.turn * .18, -.42, .42);
+  b.pitchF = clamp(-b.vy * .08 - .22 * flare, -.32, .3);   // cabrage doux
+  b.rollF = clamp(-b.turn * .18, -.35, .35);
   if (dist < .5 && Math.abs(b.y - b.ty) < .45) finishLanding(b);
+}
+
+function doFly(b, dt) {
+  if (b.highFly) doPatrol(b, dt);
+  else if (b.fm === 'circ') doCirc(b, dt);
+  else doLand(b, dt);
 }
 
 /* =====================================================================
@@ -778,7 +1023,7 @@ function pose(b, dt) {
 }
 
 /* =====================================================================
-   Boucle
+   Boucle (aucun raycast ici : seulement des lectures de tableaux)
    ===================================================================== */
 function step(b, dt) {
   if (b.hold) return;
@@ -791,32 +1036,42 @@ function step(b, dt) {
   else if (b.st === 'fly') doFly(b, dt);
   else doGround(b, dt, d);
 }
+const byDist = (a, b) => a.dCam - b.dCam;
 
 const API = {
   preload(ctx) {
-    try {
-      C = ctx; P = ctx.P;
-      let mob = false; try { mob = typeof IS_MOBILE !== 'undefined' && !!IS_MOBILE; } catch (e) { mob = /iPhone|iPad|Android/i.test(navigator.userAgent); }
-      CFG.n = mob ? 44 : 64;
-      CFG.maxDetail = mob ? 14 : 24;
-      const q = (typeof location !== 'undefined' ? location.search + location.hash : '').match(/[?&#]oiseaux=(\d+)/i);
-      if (q) CFG.n = Math.min(120, parseInt(q[1], 10) || 0);
-      if (CFG.n <= 0) { ready = true; return Promise.resolve(); }
-      G = buildGeometry(); MATS = buildMaterials(); makeBlob();
-      grp = new THREE.Group(); grp.name = 'Pigeons_procedural'; grp.userData.noCast = true;
-      ctx.scene.add(grp);
-      buildLOD();
-      for (let i = 0; i < CFG.n; i++) {
-        const b = makeBird(i, false); b.root.visible = false; b.blob.visible = false; b.hold = true; birds.push(b);
-      }
-      ready = true;
-      console.log('[animaux] ' + birds.length + ' pigeons procéduraux prêts (trottoirs + carrefours + vol haut)');
-    } catch (e) { console.warn('[animaux] preload', e); }
-    return Promise.resolve();
+    C = ctx; P = ctx.P;
+    let mob = false; try { mob = typeof IS_MOBILE !== 'undefined' && !!IS_MOBILE; } catch (e) { }
+    if (!mob) mob = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    CFG.nHigh = mob ? 22 : 25; CFG.nGround = mob ? 40 : 60;
+    CFG.maxDetail = mob ? 12 : 16; CFG.detailDist = mob ? 50 : 70;
+    const qs = typeof location !== 'undefined' ? location.search + location.hash : '';
+    const q = qs.match(/[?&#]oiseaux=(\d+)/i);
+    if (q) {
+      const N = Math.min(120, parseInt(q[1], 10) || 0);
+      CFG.nHigh = Math.min(CFG.nHigh, Math.round(N * .35)); CFG.nGround = Math.max(0, N - CFG.nHigh);
+    }
+    if (/[?&#]plumage=0/i.test(qs)) CFG.useTex = false;
+    CFG.n = CFG.nGround + CFG.nHigh;
+    if (CFG.n <= 0) { ready = true; return Promise.resolve(); }
+    // 1) photos de plumage (512 px sur mobile, 1024 px sur desktop ; 8 s max puis repli sur les couleurs d'origine)
+    const S = mob ? 512 : 1024;
+    const texP = CFG.useTex ? Promise.all(SP.map(sp => loadSpeciesTex(sp, S))) : Promise.resolve([]);
+    return texP.then(oks => {
+      try {
+        buildSpecies(mob); makeBlob();
+        grp = new THREE.Group(); grp.name = 'Pigeons_procedural'; grp.userData.noCast = true;
+        ctx.scene.add(grp);
+        buildLOD();
+        for (let i = 0; i < CFG.n; i++) { const b = makeBird(i); b.root.visible = false; b.blob.visible = false; birds.push(b); }
+        ready = true;
+        console.log('[animaux] ' + birds.length + ' pigeons prêts (' + CFG.nGround + ' au sol, ' + CFG.nHigh + ' en altitude, mobile=' + mob + ', plumage=' + SP.map((sp, k) => sp.name + ':' + (SPS[k].tex ? 'texture' : 'uni')).join(' ') + ')');
+      } catch (e) { console.warn('[animaux] preload', e); }
+    });
   },
   onSpawn() {
     if (!ready || !grp) return;
-    try { lastFlock = null; spawnAll(); } catch (e) { console.warn('[animaux] spawn', e); }
+    try { spawnAll(); } catch (e) { console.warn('[animaux] spawn', e); }
   },
   update(dt) {
     if (!ready || !grp || !C || !P) return;
@@ -824,55 +1079,60 @@ const API = {
     let ind = false; try { ind = !!C.indoors(); } catch (e) { }
     if (ind) { grp.visible = false; return; }
     grp.visible = true; tNow += dt; frame++;
-    if (!spawned) { lazyT += dt; if (lazyT > 2.5 && map()) { try { spawnAll(); } catch (e) { } } return; }
-
-    // Sondage progressif des carrefours restants (3 par image, 0 saccade)
-    if (crossCursor < crossings.length) {
-      const end = Math.min(crossings.length, crossCursor + 3);
-      for (; crossCursor < end; crossCursor++) probeCrossingSidewalks(crossings[crossCursor]);
+    if (!spawned) {
+      lazyT += dt;
+      if (lazyT > 2.5 && !spawning && map()) { spawning = true; setTimeout(() => { try { spawnAll(); } catch (e) { spawning = false; } }, 0); }  // hors update
+      return;
     }
+
+    // groupes en attente d'un carrefour dont la grille vient d'être calculée en tâche de fond
+    for (let i = pending.length - 1; i >= 0; i--) if (placePlan(pending[i])) pending.splice(i, 1);
 
     C.cam.getWorldPosition(_cp); C.cam.getWorldDirection(_cd);
     for (let i = 0; i < birds.length; i++) step(birds[i], dt);
 
-    // Choix des maxDetail pigeons les plus proches devant la caméra en modèle articulé complet, les autres en LOD léger
-    const det = [];
+    // Modèles articulés complets : seulement les plus proches DEVANT la caméra ; les autres = 2 InstancedMesh
+    let nd = 0;
     for (let i = 0; i < birds.length; i++) {
-      const b = birds[i];
-      if (!b.hold && b.dCam < CFG.detailDist && (b.ahead > -3 || b.dCam < 12)) det.push(b);
+      const b = birds[i]; b.isDet = false;
+      if (!b.hold && b.dCam < CFG.detailDist && (b.ahead > -1 || b.dCam < 8)) detBuf[nd++] = b;
     }
-    if (det.length > CFG.maxDetail) det.sort((a, b) => a.dCam - b.dCam);
-    const detSet = new Set(det.slice(0, CFG.maxDetail));
+    detBuf.length = nd;
+    if (nd > CFG.maxDetail) detBuf.sort(byDist);
+    for (let i = 0, m = Math.min(nd, CFG.maxDetail); i < m; i++) detBuf[i].isDet = true;
 
     let nf = 0, ng = 0;
     for (let i = 0; i < birds.length; i++) {
       const b = birds[i];
       if (b.hold) { b.root.visible = false; b.blob.visible = false; continue; }
-      if (detSet.has(b)) {
+      if (b.isDet) {
         b.root.visible = true;
         pose(b, dt);
+        if (!CFG.blobs) b.blob.visible = false;
       } else {
         b.root.visible = false; b.blob.visible = false;
         if (b.dCam < CFG.vue && (b.ahead > -4 || b.dCam < 16)) {
-          _e.set(b.pitch, b.h, b.roll); _q.setFromEuler(_e);
-          const s = b.sc, flying = b.st === 'fly' || b.st === 'takeoff';
-          if (flying && lodFly && nf < CFG.n) {
+          const flying = b.st === 'fly' || b.st === 'takeoff', s = b.sc;
+          _e.set(flying ? b.pitchF : 0, b.h, flying ? b.rollF : 0); _q.setFromEuler(_e);
+          if (flying && lodFly) {
             _s3.set(s * (.58 + .42 * Math.abs(Math.sin(tNow * 10 + i * 1.7))), s, s);
-            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodFly.setMatrixAt(nf++, _m4);
-          } else if (!flying && lodGnd && ng < CFG.n) {
+            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodFly.setColorAt(nf, b.lodCol); lodFly.setMatrixAt(nf++, _m4);
+          } else if (!flying && lodGnd) {
             _s3.set(s, s, s);
-            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodGnd.setMatrixAt(ng++, _m4);
+            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodGnd.setColorAt(ng, b.lodCol); lodGnd.setMatrixAt(ng++, _m4);
           }
         }
       }
     }
-    if (lodFly) { lodFly.count = nf; if (nf) lodFly.instanceMatrix.needsUpdate = true; }
-    if (lodGnd) { lodGnd.count = ng; if (ng) lodGnd.instanceMatrix.needsUpdate = true; }
+    if (lodFly) { lodFly.count = nf; if (nf) { lodFly.instanceMatrix.needsUpdate = true; if (lodFly.instanceColor) lodFly.instanceColor.needsUpdate = true; } }
+    if (lodGnd) { lodGnd.count = ng; if (ng) { lodGnd.instanceMatrix.needsUpdate = true; if (lodGnd.instanceColor) lodGnd.instanceColor.needsUpdate = true; } }
   },
+  isSidewalk(x, z) { return isSidewalk(x, z); },   // utilisable à la demande (hors boucle)
   debug() {
-    const c = {}; let hf = 0;
-    birds.forEach(b => { c[b.st] = (c[b.st] || 0) + 1; if (b.highFly) hf++; });
-    return { oiseaux: birds.length, volHaut: hf, carrefours: crossings.length, perchoirsTrottoir: swPerches.length, etats: c };
+    const c = {}; let hf = 0, circ = 0, wait = 0;
+    birds.forEach(b => { c[b.st] = (c[b.st] || 0) + 1; if (b.highFly) hf++; if (b.fm === 'circ' && !b.highFly && b.st !== 'idle') circ++; if (b.hold) wait++; });
+    return { oiseaux: birds.length, volHaut: hf, enCercle: circ, enAttente: wait, carrefours: crossings.length,
+      grillesPretes: crossings.filter(c => c.ready).length, groupes: allGroups.length, etats: c };
   }
 };
 window.ANIMAUX = API;
