@@ -29,23 +29,24 @@ const NOB = -1e8;                       // topAt() < NOB  => pas de bâtiment à
 
 /* ------------------------------ réglages ------------------------------ */
 const CFG = {
-  nGround: 40,      // pigeons posés (en groupes de 3 à 5 sur les coins de trottoir)
-  nHigh: 22,        // pigeons patrouilleurs en altitude
-  n: 62,            // total (recalculé dans preload)
+  nGround: 32,      // pigeons posés (en groupes de 3 à 5 sur les coins de trottoir)
+  nHigh: 18,        // pigeons patrouilleurs en altitude
+  n: 50,            // total (recalculé dans preload)
   groupMin: 3, groupMax: 5,
-  maxCrossings: 36, // carrefours sondés (les plus proches du joueur d'abord)
-  maxDetail: 14,    // max de pigeons articulés complets (les plus proches, devant la caméra)
-  detailDist: 60,   // distance (m) sous laquelle le modèle articulé est autorisé
-  vue: 200,         // distance max d'affichage des LOD (m)
+  maxCrossings: 30, // carrefours sondés (les plus proches du joueur d'abord)
+  maxDetail: 10,    // pool de pigeons articulés complets (les plus proches, devant la caméra)
+  detailDist: 45,   // distance (m) sous laquelle le modèle articulé est autorisé
+  vue: 180,         // distance max d'affichage des LOD (m)
   scale: 1.45,
   cruise: 7.5,      // vitesse de vol (m/s)
   volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs
   swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (= pas de la grille)
   gridR: 18,        // rayon (m) de la grille autour d'un carrefour
   syncCross: 3,     // carrefours calculés immédiatement au spawn
-  sliceMs: 4, sliceGap: 40, // calcul de fond : 4 ms toutes les 40 ms
+  sliceMs: 4, sliceGap: 45, // calcul de fond : 4 ms toutes les 45 ms
   minPlayer: 8,     // atterrissage interdit à moins de 8 m du joueur
   blobs: true,      // petites ombres "blob" (aucune ombre dynamique)
+  texSize: 256,     // taille unique mobile (256 px) : pas de version ordinateur
   texBase: 'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/Animaux/',  // photos de plumage (R2)
   texGain: 1.5,     // éclaircit l'albédo des photos (plumage trop sombre en jeu -> monte à 1.8 ; trop clair -> 1.2)
   useTex: true      // ?plumage=0 dans l'URL = couleurs unies d'origine
@@ -54,7 +55,7 @@ const CFG = {
 /* ------------------------------ état global ------------------------------ */
 let C = null, P = null, grp = null, G = null, MATS = null, BLOBG = null, BLOBM = null;
 let lodFly = null, lodGnd = null, GY = 0;
-let birds = [], spawned = false, spawning = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
+let birds = [], rigs = [], spawned = false, spawning = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
 let swMeshes = [], rdMeshes = [], crossings = [], patrolPts = [], allGroups = [], pending = [];
 let gridCursor = 0, pumpTimer = 0, fallbackIdx = 0;
 const detBuf = [];
@@ -431,12 +432,18 @@ function spUV(sp) {
 
 function loadSpeciesTex(sp, S) {
   return new Promise(res => {
-    let done = false; const fin = ok => { if (!done) { done = true; res(ok); } };
+    let done = false;
     const img = new Image(); img.crossOrigin = 'anonymous';
+    const fin = ok => {
+      if (done) return; done = true;
+      img.onload = img.onerror = null;
+      try { img.src = ''; } catch (e) { }
+      res(ok);
+    };
     img.onload = () => {
       try {
         const cv = document.createElement('canvas'); cv.width = cv.height = S;
-        const g = cv.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+        const g = cv.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'medium';
         g.drawImage(img, 0, 0, S, S);
         sp.avg = null;                       // couleur moyenne du corps (linéaire) pour le LOD
         try {
@@ -445,22 +452,23 @@ function loadSpeciesTex(sp, S) {
           const d = tg.getImageData(0, 0, 8, 8).data; let R = 0, Gc = 0, B = 0;
           for (let i = 0; i < 256; i += 4) { R += d[i]; Gc += d[i + 1]; B += d[i + 2]; }
           sp.avg = [Math.pow(R / 64 / 255, 2.2), Math.pow(Gc / 64 / 255, 2.2), Math.pow(B / 64 / 255, 2.2)];
+          t.width = t.height = 0;
         } catch (e) { }
         const tex = new THREE.CanvasTexture(cv);
-        tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+        tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 1;
+        tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
         tex.wrapS = tex.wrapT = sp.mode === 'tile' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true; sp.tex = tex; fin(true);
       } catch (e) { fin(false); }
     };
     img.onerror = () => fin(false);
     img.src = CFG.texBase + sp.file;
-    setTimeout(() => fin(false), 8000);      // jamais bloquer le chargement du jeu
+    setTimeout(() => fin(false), 7000);      // jamais bloquer le chargement du jeu
   });
 }
 
-function buildSpecies(light) {              // light = Lambert (iOS) ; sinon Standard
-  const Mat = light ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
-  const base = light ? {} : { roughness: .88, metalness: 0 };
+function buildSpecies() {                   // mobile uniquement : MeshLambertMaterial léger
+  const Mat = THREE.MeshLambertMaterial, base = {};
   SPS = SP.map(sp => {
     spUV(sp);
     const tx = !!sp.tex;
@@ -526,29 +534,49 @@ function buildLOD() {
 /* =====================================================================
    Un oiseau
    ===================================================================== */
-function makeBird(idx) {
-  let r = Math.random() * (SP[0].w + SP[1].w + SP[2].w), sp = 0;
-  if (r > SP[0].w) { r -= SP[0].w; sp = r < SP[1].w ? 1 : 2; }
-  const v = Math.random() < .5 ? 0 : (Math.random() < .6 ? 1 : 2);
-  const S = SPS[sp], M = S.M[v], GS = S.G;
+function makeRig() {
+  const S = SPS[0], M = S.M[0], GS = S.G;
   const root = new THREE.Group();
   const bodyG = new THREE.Group(); bodyG.position.y = PIV; root.add(bodyG);
   const mBody = new THREE.Mesh(GS.body, M.body); bodyG.add(mBody);
   const mHead = new THREE.Mesh(GS.head, M.body); mHead.position.set(0, NECK_Y - PIV, NECK_Z); bodyG.add(mHead);
-  mHead.add(new THREE.Mesh(GS.face, M.plain));
+  const mFace = new THREE.Mesh(GS.face, M.plain); mHead.add(mFace);
   const wL = new THREE.Mesh(GS.wing, M.wing), wR = new THREE.Mesh(GS.wing, M.wing);
   wL.rotation.order = wR.rotation.order = 'YXZ';
   wL.position.set(.05, .155 - PIV, .045); wR.position.set(-.05, .155 - PIV, .045); wR.scale.x = -1;
   bodyG.add(wL, wR);
   const lL = new THREE.Mesh(GS.leg, M.plain), lR = new THREE.Mesh(GS.leg, M.plain);
   lL.position.set(.028, .095, 0); lR.position.set(-.028, .095, 0); root.add(lL, lR);
-  const sc0 = CFG.scale * rnd(.92, 1.08); root.scale.setScalar(sc0);
   root.traverse(o => { o.userData.noCast = true; o.userData.noLamp = true; o.castShadow = false; o.receiveShadow = false; });
   const blob = new THREE.Mesh(BLOBG, BLOBM); blob.renderOrder = 3; blob.frustumCulled = false;
   blob.userData.decal = true; blob.userData.noCast = true; blob.castShadow = false;
+  root.visible = false; blob.visible = false;
   grp.add(root, blob);
+  return { sp: 0, vr: 0, root, bodyG, mBody, mHead, mFace, wL, wR, lL, lR, blob };
+}
+function bindRig(rg, b) {
+  if (rg.sp !== b.sp || rg.vr !== b.vr) {
+    const S = SPS[b.sp], M = S.M[b.vr], GS = S.G;
+    rg.mBody.geometry = GS.body; rg.mBody.material = M.body;
+    rg.mHead.geometry = GS.head; rg.mHead.material = M.body;
+    rg.mFace.geometry = GS.face; rg.mFace.material = M.plain;
+    rg.wL.geometry = GS.wing; rg.wL.material = M.wing;
+    rg.wR.geometry = GS.wing; rg.wR.material = M.wing;
+    rg.lL.geometry = GS.leg; rg.lL.material = M.plain;
+    rg.lR.geometry = GS.leg; rg.lR.material = M.plain;
+    rg.sp = b.sp; rg.vr = b.vr;
+  }
+  rg.root.scale.setScalar(b.sc);
+  rg.root.visible = true;
+}
+function makeBird(idx) {
+  let r = Math.random() * (SP[0].w + SP[1].w + SP[2].w), sp = 0;
+  if (r > SP[0].w) { r -= SP[0].w; sp = r < SP[1].w ? 1 : 2; }
+  const v = Math.random() < .5 ? 0 : (Math.random() < .6 ? 1 : 2);
+  const S = SPS[sp];
+  const sc0 = CFG.scale * rnd(.92, 1.08);
   return {
-    i: idx, sp, lodCol: S.lod[v], root, bodyG, mHead, wL, wR, lL, lR, blob, sc0, sc: sc0, highFly: false,
+    i: idx, sp, vr: v, lodCol: S.lod[v], sc0, sc: sc0, highFly: false,
     home: null, group: null, tgrp: null, wait: null, isDet: false, fm: 'land',
     x: 0, y: 0, z: 0, h: rnd(0, TAU), gy: 0, gy0: 0, gOff: 0, hx: 0, hz: 0,
     st: 'idle', t: 1, age: 0, react: 0, d: 99, dCam: 999, ahead: 0, hold: true,
@@ -562,7 +590,7 @@ function makeBird(idx) {
 /* ---------------- placement ---------------- */
 function placeBird(b, x, z, exactY, cr, gp) {
   b.x = x; b.z = z; b.hx = x; b.hz = z; b.home = cr || null; b.group = gp || null;
-  b.highFly = false; b.sc = b.sc0; b.root.scale.setScalar(b.sc);
+  b.highFly = false; b.sc = b.sc0;
   measureGround(b, x, z, exactY); b.y = b.gy;
   b.st = 'idle'; b.t = rnd(.4, 3); b.react = 0; b.v = 0; b.vy = 0; b.spread = 0; b.spreadT = 0; b.tuck = 0; b.tuckT = 0;
   b.pitch = 0; b.roll = 0; b.h = rnd(0, TAU); b.hold = false;
@@ -590,7 +618,7 @@ function newWaypoint(b) {
 function makeHigh(b) {
   const pts = patrolPts.length ? patrolPts : crossings;
   b.highFly = true; b.wait = null; b.hold = false; b.group = null; b.home = null;
-  b.sc = b.sc0 * 1.15; b.root.scale.setScalar(b.sc);
+  b.sc = b.sc0 * 1.15;
   const c = pts.length ? pts[(Math.random() * pts.length) | 0] : null;
   b.x = c ? c.x + rnd(-25, 25) : P.x + rnd(-120, 120); b.z = c ? c.z + rnd(-25, 25) : P.z + rnd(-120, 120);
   b.alt = rnd(CFG.volHaut[0], CFG.volHaut[1]);
@@ -644,7 +672,8 @@ function spawnAll() {
   crossings.sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z));
   if (crossings.length > CFG.maxCrossings) crossings.length = CFG.maxCrossings;
 
-  for (const b of birds) { b.hold = true; b.wait = null; b.group = null; b.home = null; b.root.visible = false; b.blob.visible = false; }
+  for (const b of birds) { b.hold = true; b.wait = null; b.group = null; b.home = null; }
+  for (const rg of rigs) { rg.root.visible = false; rg.blob.visible = false; }
 
   // Les carrefours les plus proches du joueur sont prêts tout de suite, le reste se calcule en tâche de fond
   const sync = Math.min(CFG.syncCross, crossings.length);
@@ -968,7 +997,7 @@ function doFly(b, dt) {
 /* =====================================================================
    Pose : articulations pour les oiseaux proches, LOD pour les autres
    ===================================================================== */
-function pose(b, dt) {
+function pose(b, dt, rg) {
   const st = b.st, k = Math.min(1, dt * 12);
   const flying = st === 'fly' || st === 'takeoff';
   let pitchT = 0, headX = 0, headY = 0, nupT = 0, bobZ = 0, bodyY = 0, legA = 0, rollT = 0;
@@ -1002,24 +1031,24 @@ function pose(b, dt) {
   b.hHeadY = lerp(b.hHeadY || 0, headY, Math.min(1, dt * 12));
   b.hHeadX = lerp(b.hHeadX || 0, headX, Math.min(1, dt * 14));
 
-  const r = b.root;
+  const r = rg.root;
   r.position.set(b.x, b.y + bodyY, b.z); r.rotation.y = b.h;
-  b.bodyG.rotation.x = b.pitch; b.bodyG.rotation.z = b.roll;
-  b.mHead.position.set(0, NECK_Y - PIV + .018 * b.nup, NECK_Z + bobZ);
-  b.mHead.rotation.set(b.hHeadX, b.hHeadY, 0);
+  rg.bodyG.rotation.x = b.pitch; rg.bodyG.rotation.z = b.roll;
+  rg.mHead.position.set(0, NECK_Y - PIV + .018 * b.nup, NECK_Z + bobZ);
+  rg.mHead.rotation.set(b.hHeadX, b.hHeadY, 0);
 
   const tk = b.tuck, swing = legA * (1 - tk);
-  b.lL.rotation.x = lerp(swing, 1.15, tk); b.lR.rotation.x = lerp(-swing, 1.15, tk);
+  rg.lL.rotation.x = lerp(swing, 1.15, tk); rg.lR.rotation.x = lerp(-swing, 1.15, tk);
 
   b.spread = lerp(b.spread, b.spreadT, Math.min(1, dt * (b.spreadT > b.spread ? 14 : 7)));
   const sp = b.spread, sw = lerp(1.5708, .14, sp), a = flying ? b.fa * sp : 0, rx = lerp(.28, 0, sp);
   const len = lerp(.85, flying ? b.len : 1, sp);
-  b.wL.rotation.set(rx, sw, a); b.wR.rotation.set(rx, -sw, -a);
-  b.wL.scale.x = len; b.wR.scale.x = -len;
+  rg.wL.rotation.set(rx, sw, a); rg.wR.rotation.set(rx, -sw, -a);
+  rg.wL.scale.x = len; rg.wR.scale.x = -len;
 
   const h = Math.max(0, b.y - b.gy), s = .46 * (1 - clamp(h / 6, 0, 1));
-  b.blob.visible = r.visible && s > .02;
-  if (b.blob.visible) { b.blob.position.set(b.x, b.gy + .025, b.z); b.blob.scale.set(s * (1 + h * .05), 1, s * (1 + h * .05)); }
+  rg.blob.visible = CFG.blobs && r.visible && s > .02;
+  if (rg.blob.visible) { rg.blob.position.set(b.x, b.gy + .025, b.z); rg.blob.scale.set(s * (1 + h * .05), 1, s * (1 + h * .05)); }
 }
 
 /* =====================================================================
@@ -1041,31 +1070,29 @@ const byDist = (a, b) => a.dCam - b.dCam;
 const API = {
   preload(ctx) {
     C = ctx; P = ctx.P;
-    let mob = false; try { mob = typeof IS_MOBILE !== 'undefined' && !!IS_MOBILE; } catch (e) { }
-    if (!mob) mob = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    CFG.nHigh = mob ? 22 : 25; CFG.nGround = mob ? 40 : 60;
-    CFG.maxDetail = mob ? 12 : 16; CFG.detailDist = mob ? 50 : 70;
     const qs = typeof location !== 'undefined' ? location.search + location.hash : '';
     const q = qs.match(/[?&#]oiseaux=(\d+)/i);
     if (q) {
-      const N = Math.min(120, parseInt(q[1], 10) || 0);
+      const N = Math.min(90, parseInt(q[1], 10) || 0);
       CFG.nHigh = Math.min(CFG.nHigh, Math.round(N * .35)); CFG.nGround = Math.max(0, N - CFG.nHigh);
     }
     if (/[?&#]plumage=0/i.test(qs)) CFG.useTex = false;
     CFG.n = CFG.nGround + CFG.nHigh;
     if (CFG.n <= 0) { ready = true; return Promise.resolve(); }
-    // 1) photos de plumage (512 px sur mobile, 1024 px sur desktop ; 8 s max puis repli sur les couleurs d'origine)
-    const S = mob ? 512 : 1024;
-    const texP = CFG.useTex ? Promise.all(SP.map(sp => loadSpeciesTex(sp, S))) : Promise.resolve([]);
-    return texP.then(oks => {
+    // Chargement séquentiel des textures mobile (256 px) pour éviter tout pic mémoire Safari
+    const texP = CFG.useTex
+      ? SP.reduce((p, sp) => p.then(() => loadSpeciesTex(sp, CFG.texSize)), Promise.resolve())
+      : Promise.resolve();
+    return texP.then(() => {
       try {
-        buildSpecies(mob); makeBlob();
+        buildSpecies(); makeBlob();
         grp = new THREE.Group(); grp.name = 'Pigeons_procedural'; grp.userData.noCast = true;
         ctx.scene.add(grp);
         buildLOD();
-        for (let i = 0; i < CFG.n; i++) { const b = makeBird(i); b.root.visible = false; b.blob.visible = false; birds.push(b); }
+        for (let i = 0; i < CFG.maxDetail; i++) rigs.push(makeRig());
+        for (let i = 0; i < CFG.n; i++) birds.push(makeBird(i));
         ready = true;
-        console.log('[animaux] ' + birds.length + ' pigeons prêts (' + CFG.nGround + ' au sol, ' + CFG.nHigh + ' en altitude, mobile=' + mob + ', plumage=' + SP.map((sp, k) => sp.name + ':' + (SPS[k].tex ? 'texture' : 'uni')).join(' ') + ')');
+        console.log('[animaux] ' + birds.length + ' pigeons prêts (' + CFG.nGround + ' sol, ' + CFG.nHigh + ' vol, pool=' + rigs.length + ', plumage=' + SP.map((sp, k) => sp.name + ':' + (SPS[k].tex ? 'texture' : 'uni')).join(' ') + ')');
       } catch (e) { console.warn('[animaux] preload', e); }
     });
   },
@@ -1091,7 +1118,8 @@ const API = {
     C.cam.getWorldPosition(_cp); C.cam.getWorldDirection(_cd);
     for (let i = 0; i < birds.length; i++) step(birds[i], dt);
 
-    // Modèles articulés complets : seulement les plus proches DEVANT la caméra ; les autres = 2 InstancedMesh
+    // Modèles articulés complets : seulement les plus proches DEVANT la caméra (pool de rigs) ; les autres = 2 InstancedMesh
+    for (let i = 0; i < rigs.length; i++) { rigs[i].root.visible = false; rigs[i].blob.visible = false; }
     let nd = 0;
     for (let i = 0; i < birds.length; i++) {
       const b = birds[i]; b.isDet = false;
@@ -1099,28 +1127,27 @@ const API = {
     }
     detBuf.length = nd;
     if (nd > CFG.maxDetail) detBuf.sort(byDist);
-    for (let i = 0, m = Math.min(nd, CFG.maxDetail); i < m; i++) detBuf[i].isDet = true;
+    const mDet = Math.min(nd, rigs.length);
+    for (let i = 0; i < mDet; i++) {
+      const b = detBuf[i], rg = rigs[i];
+      b.isDet = true;
+      bindRig(rg, b);
+      pose(b, dt, rg);
+    }
 
     let nf = 0, ng = 0;
     for (let i = 0; i < birds.length; i++) {
       const b = birds[i];
-      if (b.hold) { b.root.visible = false; b.blob.visible = false; continue; }
-      if (b.isDet) {
-        b.root.visible = true;
-        pose(b, dt);
-        if (!CFG.blobs) b.blob.visible = false;
-      } else {
-        b.root.visible = false; b.blob.visible = false;
-        if (b.dCam < CFG.vue && (b.ahead > -4 || b.dCam < 16)) {
-          const flying = b.st === 'fly' || b.st === 'takeoff', s = b.sc;
-          _e.set(flying ? b.pitchF : 0, b.h, flying ? b.rollF : 0); _q.setFromEuler(_e);
-          if (flying && lodFly) {
-            _s3.set(s * (.58 + .42 * Math.abs(Math.sin(tNow * 10 + i * 1.7))), s, s);
-            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodFly.setColorAt(nf, b.lodCol); lodFly.setMatrixAt(nf++, _m4);
-          } else if (!flying && lodGnd) {
-            _s3.set(s, s, s);
-            _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodGnd.setColorAt(ng, b.lodCol); lodGnd.setMatrixAt(ng++, _m4);
-          }
+      if (b.hold || b.isDet) continue;
+      if (b.dCam < CFG.vue && (b.ahead > -4 || b.dCam < 16)) {
+        const flying = b.st === 'fly' || b.st === 'takeoff', s = b.sc;
+        _e.set(flying ? b.pitchF : 0, b.h, flying ? b.rollF : 0); _q.setFromEuler(_e);
+        if (flying && lodFly) {
+          _s3.set(s * (.58 + .42 * Math.abs(Math.sin(tNow * 10 + i * 1.7))), s, s);
+          _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodFly.setColorAt(nf, b.lodCol); lodFly.setMatrixAt(nf++, _m4);
+        } else if (!flying && lodGnd) {
+          _s3.set(s, s, s);
+          _m4.compose(_p3.set(b.x, b.y, b.z), _q, _s3); lodGnd.setColorAt(ng, b.lodCol); lodGnd.setMatrixAt(ng++, _m4);
         }
       }
     }
