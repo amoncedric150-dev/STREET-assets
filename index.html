@@ -137,7 +137,7 @@ const c01=x=>x<0?0:x>1?1:x;
 const TOD={t:0,paused:false,lamp:0,lastEnv:0,envKey:'',label:'Jour',goal:null,dt:.016,moon:0,dip:1}; // moon = 1 quand la lumière principale est la lune · dip = 1 → 0 → 1 pendant le fondu soleil↔lune (les ombres s'effacent puis reviennent)
 const NIGHT_SH_I=.22; // intensité MINIMALE de la lune (celle qui porte les ombres la nuit) : plus haut = ombres de nuit plus marquées (mais nuit plus claire)
 const NUIT_LITE=!/nuitnormale/i.test(location.hash+location.search);let NIGHT_K=1; /* NUIT_LITE : nuit allégée (fluidité) : ajoute #nuitnormale a l'adresse pour revenir au rendu d'origine */ // jeu pensé pour téléphone uniquement : tous les réglages légers s'appliquent toujours
-if(IS_MOBILE){scene.fog.near=220;scene.fog.far=1150;cam.far=1400;cam.updateProjectionMatrix()}
+if(IS_MOBILE){scene.fog.near=240;scene.fog.far=1200;cam.far=1400;cam.updateProjectionMatrix()}
 const ENV_GAP=IS_MOBILE?10.0:.4; // délai minimal (s) entre deux recalculs du PMREM : c'est la partie la plus coûteuse du cycle
 const WIN={value:0};
 let SKYREADY=false,SKY_TEX=null,ENVIMG=null,ENVCV=null,ENVTEX=null,ENVRT=null,ENVSM=null,PM=null;
@@ -191,7 +191,7 @@ function applyTOD(now){
   TOD.lamp=lv;WIN.value=wv;TOD.label=(s<.5?A:B).n;
   if(LODMAT){
    const nf=Math.max(lv,TOD.moon?.85:0);
-   LODMAT.color.setHex(0x8a857c).lerp(new THREE.Color(0x141820),nf);
+   LODMAT.color.setHex(0x8a857c).lerp(new THREE.Color(0x1e222a),nf);
   }
   if(SKYREADY){const envI=Math.max(0,L('env')),key=sA+'|'+sB+'|'+Math.round(fs*40)+'|'+Math.round(oA*(NUIT_LITE&&moon?24:72))+'|'+Math.round(oB*(NUIT_LITE&&moon?24:72))+'|'+Math.round(envI*40);
    // clé grossière (pas de 5° de rotation, 2,5 % de fondu) + délai minimal doublé si le jeu rame → plus de PMREM en continu
@@ -499,7 +499,7 @@ function todStep(dt,now){
   // la carte de lumière n'est redessinée que si un lampadaire a vraiment changé de niveau, et pas plus de ~3 fois/s
   if(_lampDirty&&now-_lastBake>(IS_MOBILE?.9:.3)){_lastBake=now;_lampDirty=false;bakeLampMap()}
   if(now-_ck>.25){_ck=now;const h=hourOf(TOD.t)%24;document.getElementById('clk').textContent=pad2(Math.floor(h))+':'+pad2(Math.floor((h%1)*60))+' · '+TOD.label}}
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(6000,6000),new THREE.MeshStandardMaterial({color:0x4a4e52,roughness:1}));
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(6000,6000),new THREE.MeshLambertMaterial({color:0x16181c}));
 ground.rotation.x=-Math.PI/2;scene.add(ground);
 const msg=document.getElementById('msg');
 const R2='https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/';
@@ -621,6 +621,34 @@ function isGroundObj(c){
  const ms=[].concat(c.material);
  for(let p=c;p;p=p.parent)if(/landscape_02|street_level/i.test(p.name||''))return true;
  return ms.some(m=>m&&(/Material\.003|Material\.002|CityGen_?Streets|side_?walks?/i.test(m.name||'')))}
+function enhanceMaterials(root){
+ const maxA=Math.min(8,r.capabilities.getMaxAnisotropy()),seenT=new Set(),seenM=new Set();
+ root.traverse(c=>{if(!c.isMesh)return;
+  const gnd=isGroundObj(c);
+  [].concat(c.material).forEach(m=>{if(!m||seenM.has(m))return;seenM.add(m);
+   if(m.isMeshStandardMaterial){
+    m.envMapIntensity=gnd?0.75:1.35;
+    if(m.emissiveMap||/neon|advertising_screens/i.test(m.name||'')){m.emissiveIntensity=Math.max(m.emissiveIntensity||1,1.35)}
+   }
+   for(const k of ['map','emissiveMap','normalMap','roughnessMap','metalnessMap','aoMap']){
+    const t=m[k];if(!t||seenT.has(t))continue;seenT.add(t);
+    t.anisotropy=gnd?maxA:Math.min(4,maxA);
+    t.needsUpdate=true;
+   }
+  });
+ });
+}
+function getRoadBounds(root){
+ root.updateMatrixWorld(true);
+ const rb=new THREE.Box3(),tb=new THREE.Box3();
+ root.traverse(c=>{if(!c.isMesh)return;
+  const ms=[].concat(c.material);
+  let isRoad=ms.some(m=>m&&/^Material\.003$/i.test(m.name||''));
+  if(!isRoad)for(let p=c;p;p=p.parent)if(/landscape_02/i.test(p.name||'')){isRoad=true;break}
+  if(isRoad){tb.setFromObject(c);if(!tb.isEmpty())rb.union(tb)}
+ });
+ return rb;
+}
 function makeSlots(o,sz){const un=findUnits(o);if(!un)return null;const lim=Math.max(sz.x,sz.z),slots=[];
  un.children.forEach((c,k)=>{
   let groundOnly=true;c.traverse(m=>{if(m.isMesh&&!isGroundObj(m))groundOnly=false});if(groundOnly)return;
@@ -783,7 +811,7 @@ function groundAtCity(x,z){
 function topAt(x,z){const k=cellAt(x,z);if(k>=0)return MAP.has[k]?MAP.H[k]:-1e9;const h=houseAt(x,z,0);return h?MAP.g+h.h:-1e9}
 
 // ===== Joueur + PNJ =====
-const P={m:new THREE.Group(),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);if(window.PERSO)PERSO.initPlayer(P);
+const P={m:makeHuman(0x35e0ff,0x1e2430,0xd9a577),x:0,y:0,z:0,face:0,spd:0};scene.add(P.m);
 // (ombre ronde sous les personnages : supprimée)
 // ===== Ombres des personnages : silhouette aplatie sur le sol dans la direction du soleil (4 draw calls pour tous les personnages, aucun passage de carte d'ombre) =====
 const P_SH=(()=>{
@@ -1892,16 +1920,22 @@ function ldnPlayer(){ // le joueur apparaît devant l'immeuble, tourné vers lui
   if(canStand(x,z)){P.x=x;P.z=z;P.y=groundAt(x,z);const fx=c.x-x,fz=c.z-z;P.face=Math.atan2(fx,fz);yaw=Math.atan2(-fx,-fz);P.m.position.set(P.x,P.y,P.z);return}}}
 function start(o){
  const T_ST=performance.now();window.__tBuild=T_ST;clean(o);o.updateMatrixWorld(true);
- let bx=new THREE.Box3().setFromObject(o);const c=bx.getCenter(new THREE.Vector3());
+ const rb=getRoadBounds(o);
+ let bx=new THREE.Box3().setFromObject(o);
+ const useB=rb.isEmpty()?bx:rb;
+ const c=useB.getCenter(new THREE.Vector3());
  o.position.x-=c.x;o.position.z-=c.z;o.position.y-=bx.min.y;o.updateMatrixWorld(true);
- const sz=bx.getSize(new THREE.Vector3());box0={x:sz.x,y:sz.y,z:sz.z};s0=TARGET/Math.max(sz.x,sz.z);
- capTextures(o);const info=makeSlots(o,sz);
+ const sz=useB.getSize(new THREE.Vector3());
+ const fullSz=bx.getSize(new THREE.Vector3());
+ box0={x:sz.x,y:fullSz.y,z:sz.z};s0=TARGET/Math.max(sz.x,sz.z);
+ capTextures(o);enhanceMaterials(o);const info=makeSlots(o,fullSz);
  wrap=new THREE.Group();const cc=(TILES-1)/2;
  const TL=[];for(let i=-cc;i<=cc;i++)for(let j=-cc;j<=cc;j++)TL.push([i,j]);
  const mi=Math.min(...TL.map(t=>t[0])),Mi=Math.max(...TL.map(t=>t[0])),mj=Math.min(...TL.map(t=>t[1])),Mj=Math.max(...TL.map(t=>t[1]));
  TX=Mi-mi+1;TZ=Mj-mj+1;const ci=(mi+Mi)/2,cj=(mj+Mj)/2;
+ const stepX=sz.x*0.996,stepZ=sz.z*0.996;
  for(const[i,j]of TL){const tg=new THREE.Group();
-  tg.position.set((i-ci)*sz.x,0,(j-cj)*sz.z);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1);
+  tg.position.set((i-ci)*stepX,0,(j-cj)*stepZ);tg.scale.set(Math.abs(i)%2?-1:1,1,Math.abs(j)%2?-1:1);
   const isCenter=(i===0&&j===0);
   const tileNode=isCenter?o:o.clone(true);
   if(!isCenter){const rm=[];tileNode.traverse(ch=>{if(ch.isMesh&&isScreenObj(ch))rm.push(ch)});rm.forEach(ch=>ch.parent&&ch.parent.remove(ch))}
@@ -1913,8 +1947,20 @@ function start(o){
     info.slots.forEach((a,n)=>{M4.compose(Ps.set(a.cx,a.y0,a.cz),Q,Sc.set(a.w,a.h,a.d));im.setMatrixAt(n,M4)});im.instanceMatrix.needsUpdate=true;im.frustumCulled=false;im.visible=false;im.castShadow=false;im.receiveShadow=false;im.name='LOD_boites';im.userData.decal=true;tg.add(im);T.px=im;T.sl=info.slots;T.bm=info.slots.map(a=>par.children[a.k]);T.bs=new Uint8Array(info.slots.length);T.nb=0;T.pb=im.instanceMatrix.array.slice();bldBoxes(T,false)}catch(e){console.warn('LOD',e)}}
    TILEG.push(T)}}
  scene.add(wrap);buildMap();spawn();applyShadows();
- msg.textContent=MAP.free?'Aucune zone marchable détectée : essaie Échelle − / +':'Nouvelle ville chargée ('+TL.length+' blocs, écrans uniquement au centre) · Joystick = marcher · glisse = caméra';
- TILECULL=true;tileCull();const T_C0=performance.now();try{r.compile(scene,cam)}catch(e){}const T_C1=performance.now();
+ tileShowAll();try{r.compile(scene,cam)}catch(e){} // pré-compile TOUS les matériaux/textures des bâtiments dès le départ
+ TILECULL=true;tileCull();
+ // Applique immédiatement le LOD silhouette sur tous les bâtiments lointains dès la 1re image (pas de construction progressive)
+ for(const t of TILEG){
+  if(!t.bm||t.lod)continue;
+  const s=wrap.scale.x,sl=t.sl,bm=t.bm,bs=t.bs,pa=t.px.instanceMatrix.array,pb=t.pb,tx=t.g.position.x,tz=t.g.position.z,kx=t.g.scale.x,kz=t.g.scale.z;
+  for(let i=0;i<sl.length;i++){const b=bm[i];if(!b)continue;const a=sl[i];
+   const d=Math.hypot((tx+kx*a.cx)*s-P.x,(tz+kz*a.cz)*s-P.z)-.5*Math.max(a.w,a.d)*s;
+   if(d>LB_D){bs[i]=1;b.visible=false;const o=i*16;pa[o]=pb[o];pa[o+5]=pb[o+5];pa[o+10]=pb[o+10];t.nb++}
+  }
+  t.px.instanceMatrix.needsUpdate=true;t.px.visible=t.nb>0;
+ }
+ const T_C0=performance.now();const T_C1=performance.now();
+ msg.textContent=MAP.free?'Aucune zone marchable détectée : essaie Échelle − / +':'Cyberpunk City ('+TL.length+' blocs raccordés, écrans au centre) · Joystick = marcher · glisse = caméra';
  msg.textContent+=' · ⏱ '+((T_C1-T_ST)/1000).toFixed(1)+' s';
  bootSet('Prêt !',1);setTimeout(bootHide,100);setTimeout(()=>msg.style.opacity=0,12000)}
 // ===== Bancs de parc : sur les trottoirs, jamais partout =====
@@ -2066,7 +2112,7 @@ onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.s
 let FPS_CAP=(()=>{try{return localStorage.getItem('ny_fps')==='60'?60:30}catch(e){return 30}})();
 const prBase=()=>Math.min(devicePixelRatio||1,1.15); // 30 i/s : on a 2× plus de temps par image → image plus nette (le gouverneur rebaisse si besoin)
 const PERF={lvl:IS_MOBILE?1:0,ema:0,cool:0,warm:performance.now()/1000+4},PERF_K=[1,.9,.8,.7,.6,.52],PERF_WF=IS_MOBILE?[360,320,280,230,190,160]:[700,520,380,260,200,160];let PR_BASE=prBase();
-function perfApply(){const l=PERF.lvl;try{if(window.ANIMAUX&&ANIMAUX.setPerfLevel)ANIMAUX.setPerfLevel(l)}catch(_){}const pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?500:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[90,78,68,58,50,42][l]}catch(_){}try{LOD_D=[165,145,125,110,95,82][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=IS_MOBILE?500:PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
+function perfApply(){const l=PERF.lvl;try{if(window.ANIMAUX&&ANIMAUX.setPerfLevel)ANIMAUX.setPerfLevel(l)}catch(_){}const pr=Math.max(.55,PR_BASE*PERF_K[l]*NIGHT_K);LAMPU.uLampFar.value=IS_MOBILE?500:900;if(IS_MOBILE&&!/sanslod/i.test(location.hash+location.search)){try{LB_D=[110,95,85,75,68,60][l]}catch(_){}try{LOD_D=[220,195,175,160,145,130][l]}catch(_){}}if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);WINK.uFar.value=IS_MOBILE?500:PERF_WF[l]} // jamais de changement sur les lampadaires ni leurs halos
 function perfStep(raw,now){
  if(!(raw>0&&raw<.25))return;
  PERF.ema=PERF.ema?PERF.ema+(raw-PERF.ema)*.04:raw;
