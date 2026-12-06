@@ -2082,7 +2082,7 @@ let PR_BASE=prBase();
 function perfApply(){
  const l=PERF.lvl,pr=Math.max(.32,PR_BASE*PERF_K[l]*NIGHT_K);
  LAMPU.uLampFar.value=PERF_WF[l];WINK.uFar.value=PERF_WF[l];
- if(!/sanslod/i.test(location.hash+location.search)){LB_D=PERF_LB[l];LOD_D=PERF_LD[l]}
+ if(!/sanslod/i.test(location.hash+location.search)){try{LB_D=PERF_LB[l]}catch(_){}try{LOD_D=PERF_LD[l]}catch(_){}}
  const f=PERF_FAR[l];cam.far=f;cam.updateProjectionMatrix();scene.fog.far=Math.max(70,f*.88);scene.fog.near=Math.min(140,f*.4);
  if(Math.abs(pr-r.getPixelRatio())>.01)r.setPixelRatio(pr);
  if(window.ANIMAUX&&ANIMAUX.setPerfLevel)ANIMAUX.setPerfLevel(l);
