@@ -29,21 +29,21 @@ const NOB = -1e8;                       // topAt() < NOB  => pas de bâtiment à
 
 /* ------------------------------ réglages ------------------------------ */
 const CFG = {
-  nGround: 32,      // pigeons posés (en groupes de 3 à 5 sur les coins de trottoir)
-  nHigh: 18,        // pigeons patrouilleurs en altitude
-  n: 50,            // total (recalculé dans preload)
+  nGround: 20,      // pigeons posés (en groupes de 3 à 5 sur les coins de trottoir)
+  nHigh: 12,        // pigeons patrouilleurs en altitude
+  n: 32,            // total (recalculé dans preload)
   groupMin: 3, groupMax: 5,
-  maxCrossings: 30, // carrefours sondés (les plus proches du joueur d'abord)
-  maxDetail: 10,    // pool de pigeons articulés complets (les plus proches, devant la caméra)
-  detailDist: 45,   // distance (m) sous laquelle le modèle articulé est autorisé
-  vue: 180,         // distance max d'affichage des LOD (m)
+  maxCrossings: 24, // carrefours sondés (les plus proches du joueur d'abord)
+  maxDetail: 6,     // pool de pigeons articulés complets (les plus proches, devant la caméra)
+  detailDist: 40,   // distance (m) sous laquelle le modèle articulé est autorisé
+  vue: 160,         // distance max d'affichage des LOD (m)
   scale: 1.45,
   cruise: 7.5,      // vitesse de vol (m/s)
   volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs
   swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (= pas de la grille)
   gridR: 18,        // rayon (m) de la grille autour d'un carrefour
   syncCross: 3,     // carrefours calculés immédiatement au spawn
-  sliceMs: 4, sliceGap: 45, // calcul de fond : 4 ms toutes les 45 ms
+  sliceMs: 2, sliceGap: 80, // calcul de fond très léger : 2 ms toutes les 80 ms
   minPlayer: 8,     // atterrissage interdit à moins de 8 m du joueur
   blobs: true,      // petites ombres "blob" (aucune ombre dynamique)
   texSize: 256,     // taille unique mobile (256 px) : pas de version ordinateur
@@ -55,7 +55,7 @@ const CFG = {
 /* ------------------------------ état global ------------------------------ */
 let C = null, P = null, grp = null, G = null, MATS = null, BLOBG = null, BLOBM = null;
 let lodFly = null, lodGnd = null, GY = 0;
-let birds = [], rigs = [], spawned = false, spawning = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
+let birds = [], rigs = [], perfLvl = 0, spawned = false, spawning = false, tNow = 0, lazyT = 0, lastFlock = null, ready = false, frame = 0;
 let swMeshes = [], rdMeshes = [], crossings = [], patrolPts = [], allGroups = [], pending = [];
 let gridCursor = 0, pumpTimer = 0, fallbackIdx = 0;
 const detBuf = [];
@@ -71,6 +71,7 @@ const top = (x, z) => { try { const t = C.topAt(x, z); return isFinite(t) ? t : 
 const free = (x, z) => top(x, z) < NOB;                                                       // hors bâtiment
 const okSpot = (x, z) => stand(x, z) && free(x, z);
 
+const _bx = new THREE.Box3(), _hitBuf = [];
 function collectCityMeshes() {
   swMeshes.length = 0; rdMeshes.length = 0;
   if (!C || !C.scene) return;
@@ -78,15 +79,27 @@ function collectCityMeshes() {
     if (!o.isMesh || o.userData.decal || o.userData.noCast) return;
     let p = o; while (p) { if (p === grp) return; p = p.parent; }
     const ms = [].concat(o.material);
-    if (ms.some(m => m && SW_MAT_RE.test(m.name || ''))) swMeshes.push(o);
-    else if (ms.some(m => m && RD_MAT_RE.test(m.name || ''))) rdMeshes.push(o);
+    const isSw = ms.some(m => m && SW_MAT_RE.test(m.name || ''));
+    const isRd = !isSw && ms.some(m => m && RD_MAT_RE.test(m.name || ''));
+    if (!isSw && !isRd) return;
+    o.updateWorldMatrix(true, false);
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    _bx.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    const rec = { m: o, x0: _bx.min.x - .5, x1: _bx.max.x + .5, z0: _bx.min.z - .5, z1: _bx.max.z + .5 };
+    if (isSw) swMeshes.push(rec); else rdMeshes.push(rec);
   });
 }
 
 function rayHitY(meshes, x, z, g) {
   if (!meshes.length) return -1e9;
+  _hitBuf.length = 0;
+  for (let i = 0; i < meshes.length; i++) {
+    const r = meshes[i];
+    if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) _hitBuf.push(r.m);
+  }
+  if (!_hitBuf.length) return -1e9;
   _ro.set(x, g + 3.5, z); _rc.set(_ro, _rd); _rc.far = 6.0;
-  const hits = _rc.intersectObjects(meshes, false);
+  const hits = _rc.intersectObjects(_hitBuf, false);
   let best = -1e9;
   for (let i = 0; i < hits.length; i++) {
     const hy = hits[i].point.y;
@@ -142,7 +155,7 @@ function buildGridSlice(cr, deadline) {
     const k = gr.idx++, i = k % N, j = (k - i) / N;
     const x = gr.x0 + i * gr.cs, z = gr.z0 + j * gr.cs, dx = x - cr.x, dz = z - cr.z;
     if (dx * dx + dz * dz <= R2 && isSidewalk(x, z, gr.samp)) { gr.good[k] = 1; gr.gy[k] = swY; }
-    if ((++n & 15) === 0 && performance.now() > deadline) break;
+    if (performance.now() > deadline) break;
   }
   if (gr.idx < tot) return false;
   finalizeGrid(cr);
@@ -190,6 +203,7 @@ const gridY = (cr, x, z) => { const k = gridK(cr, x, z); return (k >= 0 && cr.gr
 /* calcul de fond : 4 ms toutes les 40 ms (hors update) */
 function pumpGrids() {
   pumpTimer = 0;
+  if (perfLvl >= 6) { pumpTimer = setTimeout(pumpGrids, 400); return; }
   const dl = performance.now() + CFG.sliceMs;
   while (gridCursor < crossings.length && performance.now() < dl) {
     const cr = crossings[gridCursor];
@@ -1127,7 +1141,8 @@ const API = {
     }
     detBuf.length = nd;
     if (nd > CFG.maxDetail) detBuf.sort(byDist);
-    const mDet = Math.min(nd, rigs.length);
+    const capDet = perfLvl >= 5 ? 0 : (perfLvl >= 3 ? Math.min(3, rigs.length) : rigs.length);
+    const mDet = Math.min(nd, capDet);
     for (let i = 0; i < mDet; i++) {
       const b = detBuf[i], rg = rigs[i];
       b.isDet = true;
@@ -1154,6 +1169,7 @@ const API = {
     if (lodFly) { lodFly.count = nf; if (nf) { lodFly.instanceMatrix.needsUpdate = true; if (lodFly.instanceColor) lodFly.instanceColor.needsUpdate = true; } }
     if (lodGnd) { lodGnd.count = ng; if (ng) { lodGnd.instanceMatrix.needsUpdate = true; if (lodGnd.instanceColor) lodGnd.instanceColor.needsUpdate = true; } }
   },
+  setPerfLevel(l) { perfLvl = l | 0; },
   isSidewalk(x, z) { return isSidewalk(x, z); },   // utilisable à la demande (hors boucle)
   debug() {
     const c = {}; let hf = 0, circ = 0, wait = 0;
