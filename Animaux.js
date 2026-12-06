@@ -39,14 +39,14 @@ const CFG = {
   vue: 160,         // distance max d'affichage des LOD (m)
   scale: 1.45,
   cruise: 7.5,      // vitesse de vol (m/s)
-  volHaut: [16, 36],// altitude (m au-dessus de MAP.g) des patrouilleurs
+  volHaut: [12, 28],// altitude (m au-dessus de MAP.g) des patrouilleurs
   swMargin: 0.55,   // marge (m) à l'intérieur du trottoir (= pas de la grille)
   gridR: 18,        // rayon (m) de la grille autour d'un carrefour
   syncCross: 1,     // carrefours calculés immédiatement au spawn (avant : 3 = gel au démarrage)
   sliceMs: 2.5, sliceGap: 60, // calcul de fond très léger : 2,5 ms toutes les 60 ms (maintenant sans raycast, donc vraiment 2,5 ms)
   binSize: 2,       // taille (m) des cases de la grille de triangles de trottoir / route
   minPlayer: 8,     // atterrissage interdit à moins de 8 m du joueur
-  blobs: true,      // petites ombres "blob" (aucune ombre dynamique)
+  blobs: false,     // ombres désactivées
   texSize: 256,     // taille unique mobile (256 px) : pas de version ordinateur
   texBase: 'https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/Animaux/',  // photos de plumage (R2)
   texGain: 1.5,     // éclaircit l'albédo des photos (plumage trop sombre en jeu -> monte à 1.8 ; trop clair -> 1.2)
@@ -69,7 +69,14 @@ const SW_MAT_RE = /side_?walks?/i, RD_MAT_RE = /^CityGen_?Streets$/i;
 const map = () => { try { return C.getMap(); } catch (e) { return null; } };
 const stand = (x, z) => { try { return !!C.canStand(x, z); } catch (e) { return true; } };   // MAP.walk == 1
 const top = (x, z) => { try { const t = C.topAt(x, z); return isFinite(t) ? t : -1e9; } catch (e) { return -1e9; } };
-const free = (x, z) => top(x, z) < NOB;                                                       // hors bâtiment
+const free = (x, z) => {                                                                      // hors bâtiment (topAt renvoie la hauteur du sol si présent)
+  const t = top(x, z);
+  if (t < NOB) return true;
+  const M = map();
+  const g = (M && isFinite(M.g)) ? M.g : GY;
+  return t <= g + 1.8;
+};
+const roofAt = (x, z) => { const t = top(x, z); return t > GY + 2.0 ? t : -1e9; };
 const okSpot = (x, z) => stand(x, z) && free(x, z);
 
 const _bx = new THREE.Box3(), _hitBuf = [];
@@ -315,8 +322,8 @@ const gridY = (cr, x, z) => { const k = gridK(cr, x, z); return (k >= 0 && cr.gr
 /* calcul de fond : 4 ms toutes les 40 ms (hors update) */
 function pumpGrids() {
   pumpTimer = 0;
-  if (perfLvl >= 4) { pumpTimer = setTimeout(pumpGrids, 500); return; }   // jeu en difficulté : le calcul de fond attend
-  const dl = performance.now() + CFG.sliceMs;
+  const slMs = perfLvl >= 4 ? 1.5 : CFG.sliceMs;
+  const dl = performance.now() + slMs;
   while (gridCursor < crossings.length && performance.now() < dl) {
     const cr = crossings[gridCursor];
     if (cr.ready || buildGridSlice(cr, dl)) gridCursor++;
@@ -754,10 +761,18 @@ function makeHigh(b) {
   const pts = patrolPts.length ? patrolPts : crossings;
   b.highFly = true; b.wait = null; b.hold = false; b.group = null; b.home = null;
   b.sc = b.sc0 * 1.15;
-  const c = pts.length ? pts[(Math.random() * pts.length) | 0] : null;
-  b.x = c ? c.x + rnd(-25, 25) : P.x + rnd(-120, 120); b.z = c ? c.z + rnd(-25, 25) : P.z + rnd(-120, 120);
+  let c = null;
+  if (pts.length) {
+    if (Math.random() < 0.65) {
+      const near = pts.filter(p => Math.hypot(p.x - P.x, p.z - P.z) < 120);
+      c = near.length ? near[(Math.random() * near.length) | 0] : null;
+    } else {
+      c = pts[(Math.random() * pts.length) | 0];
+    }
+  }
+  b.x = c ? c.x + rnd(-25, 25) : P.x + rnd(-75, 75); b.z = c ? c.z + rnd(-25, 25) : P.z + rnd(-75, 75);
   b.alt = rnd(CFG.volHaut[0], CFG.volHaut[1]);
-  const tp = top(b.x, b.z);
+  const tp = roofAt(b.x, b.z);
   b.y = Math.max(GY + b.alt, tp > NOB ? tp + 4.5 : -1e9);
   b.gy = GY; b.gy0 = GY; b.st = 'fly'; b.fm = 'patrol'; b.react = 0;
   b.spread = 1; b.spreadT = 1; b.tuck = 1; b.tuckT = 1; b.gt = rnd(.5, 2.5); b.gliding = false;
@@ -1018,14 +1033,14 @@ function finishLanding(b) {
 const LOOK = [4, 9, 16];
 function climb(b, dt, base, boost) {
   const f = Math.sin(b.h), g = Math.cos(b.h);
-  let tp = top(b.x, b.z);
-  for (let i = 0; i < 3; i++) { const t = top(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
+  let tp = roofAt(b.x, b.z);
+  for (let i = 0; i < 3; i++) { const t = roofAt(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
   let ty = base; if (tp > NOB) ty = Math.max(ty, tp + 4.5);
   let vyT = clamp((ty - b.y) * 2.0, -3.0, 4.5);
   if (boost && b.y < ty - 1) vyT = Math.max(vyT, 3.2);
   b.vy = lerp(b.vy, vyT, Math.min(1, dt * 4));
   b.y += b.vy * dt;
-  const th = top(b.x, b.z); if (th > NOB && b.y < th + 1) b.y = th + 1;
+  const th = roofAt(b.x, b.z); if (th > NOB && b.y < th + 1) b.y = th + 1;
 }
 function flapAir(b, dt) {
   b.spreadT = 1; b.tuckT = 1; b.gt -= dt;
@@ -1093,13 +1108,13 @@ function doLand(b, dt) {
   if (!approaching || dist > 9) {           // évite les immeubles devant
     const f = Math.sin(b.h), g = Math.cos(b.h);
     let tp = -1e9;
-    for (let i = 0; i < 3; i++) { const t = top(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
+    for (let i = 0; i < 3; i++) { const t = roofAt(b.x + f * LOOK[i], b.z + g * LOOK[i]); if (t > tp) tp = t; }
     if (tp > NOB) yt = Math.max(yt, tp + 2.2);
   }
   const vyT = clamp((yt - b.y) * 2.2, -2.6, 4.5);
   b.vy = lerp(b.vy, vyT, Math.min(1, dt * 5));
   b.y += b.vy * dt;
-  const tHere = top(b.x, b.z); if (tHere > NOB && b.y < tHere + .4) b.y = tHere + .4;
+  const tHere = roofAt(b.x, b.z); if (tHere > NOB && b.y < tHere + .4) b.y = tHere + .4;
   if (b.y < b.gy + .03) b.y = b.gy + .03;
 
   const flare = sstep(3.5, .7, dist), landing = dist < 4.5;
@@ -1262,7 +1277,7 @@ const API = {
     }
     detBuf.length = nd;
     if (nd > CFG.maxDetail) detBuf.sort(byDist);
-    const capDet = perfLvl >= 4 ? 0 : (perfLvl >= 3 ? Math.min(2, rigs.length) : (perfLvl >= 2 ? Math.min(3, rigs.length) : rigs.length));   // le gouverneur de FPS d'index.html réduit les oiseaux détaillés en premier
+    const capDet = perfLvl >= 4 ? Math.min(2, rigs.length) : (perfLvl >= 3 ? Math.min(2, rigs.length) : (perfLvl >= 2 ? Math.min(3, rigs.length) : rigs.length));
     const mDet = Math.min(nd, capDet);
     for (let i = 0; i < mDet; i++) {
       const b = detBuf[i], rg = rigs[i];

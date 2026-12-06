@@ -18,8 +18,8 @@ const CFG={
   walk:['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/walking/Walking.fbx?v=2','Walking.fbx'], // Walking.fbx remplacé sur R2 le 02/12 par la nouvelle marche ; « ?v=2 » force le téléchargement de la nouvelle version (sinon le cache du jeu peut garder l'ancienne) · pour la changer encore : ?v=3, ?v=4…
   run :['https://pub-7b4d28c9c7ac495bb95eceec5b276d84.r2.dev/run/Running%20(1).fbx','Running.fbx','Running__1_.fbx']
  },
- texCouleur:1024,      // taille max (px) de la texture de couleur de chaque vêtement / peau : 1024 = net · 512 = plus léger · 2048 = très net mais lourd pour Safari
- texNormal:1024,       // taille max (px) du relief (normal map) : 1024 = réaliste (avant : 256, trop flou) · baisse à 512 si Safari plante
+ texCouleur:512,       // taille max (px) optimisée mobile pour éviter les plantages mémoire
+ texNormal:512,        // taille max (px) du relief optimisée mobile
  texAutres:512,        // taille max (px) des autres textures (rugosité…)
  rugosite:.95,        // rugosité minimale des matériaux (peau, habits) : plus haut = moins de reflet brillant « délavé » sur la peau · 1 = mat · baisse (.6) pour plus de brillance
  envPerso:.06,        // reflet du ciel sur le personnage (avant .35 : donnait une peau pâle) : 0 = aucun
@@ -788,7 +788,7 @@ PERSO.startLoad=function(){
 
 // ---------- à appeler à chaque image ----------
 // appelée par le jeu (updateCharShadows) : affiche / cache la vraie ombre et lui donne la direction du soleil
-PERSO.ombre=function(on,g,kx,kz,op){
+PERSO.ombre=function(on,g,kx,kz,op){on=false;
  if(!PERSO.ombreOk)return;
  on=!!on&&PERSO.ready;
  OMBRE.meshes.forEach(m=>m.visible=on);
